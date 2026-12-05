@@ -1,8 +1,15 @@
 name: Crear APK de WarMess
 
-# Se ejecuta a mano: pestaña "Actions" -> "Crear APK de WarMess" -> "Run workflow"
+# Ejecuta a mano: pestaña "Actions" -> "Crear APK de WarMess" -> "Run workflow".
+# Empaqueta la carpeta www/ (la app) dentro del APK, lo firma con tu llave fija,
+# sube el número de versión solo y publica version.json para el aviso de actualización.
 on:
   workflow_dispatch:
+    inputs:
+      notas:
+        description: "Qué hay de nuevo (se muestra en el aviso de actualización)"
+        required: false
+        default: "Mejoras y correcciones."
 
 permissions:
   contents: write
@@ -10,6 +17,8 @@ permissions:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    env:
+      VC: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
 
@@ -22,9 +31,19 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Comprobar archivos y llave de firma
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          test -f www/index.html || { echo "::error::Falta www/index.html (la app). Súbela al repositorio."; exit 1; }
+          test -n "$KS_B64" || { echo "::error::Falta el secreto KEYSTORE_B64 (Settings > Secrets and variables > Actions)."; exit 1; }
+          test -n "$KS_PASS" || { echo "::error::Falta el secreto KEYSTORE_PASS."; exit 1; }
+
       - name: Crear el proyecto de la app
         run: |
           mkdir -p app/www app/assets
+          cp -r www/. app/www/
           cd app
           cat > package.json <<'EOF'
           {
@@ -44,20 +63,9 @@ jobs:
             "appId": "com.sxgura.warmess",
             "appName": "WarMess",
             "webDir": "www",
-            "server": {
-              "url": "https://warmess.sxgura.xyz",
-              "cleartext": false,
-              "allowNavigation": ["warmess.sxgura.xyz", "*.firebaseapp.com", "*.googleapis.com", "accounts.google.com"]
-            },
+            "server": { "androidScheme": "https" },
             "android": { "backgroundColor": "#000000" }
           }
-          EOF
-          cat > www/index.html <<'EOF'
-          <!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WarMess</title></head>
-          <body style="background:#000;color:#fff;font-family:sans-serif;text-align:center;padding-top:30vh">
-          <h2>WarMess</h2><p>Sin conexión. Revisa tu internet e inténtalo de nuevo.</p>
-          <button onclick="location.href='https://warmess.sxgura.xyz'" style="padding:10px 18px;border-radius:12px;border:0;background:#3d8bff;color:#fff;font-size:16px">Reintentar</button>
-          </body></html>
           EOF
 
       - name: Crear el icono
@@ -86,25 +94,260 @@ jobs:
           npm install
           npx cap add android
           npx @capacitor/assets generate --android || echo "icono omitido"
+
+      - name: Añadir las funciones nativas de WarMess
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_B64 }}
+          NOTAS: ${{ inputs.notas }}
+        run: |
+          cd app/android/app
+          PKG=src/main/java/com/sxgura/warmess
+          mkdir -p $PKG src/main/res/xml
+          cat > $PKG/WarMessNative.java <<'EOF'
+          package com.sxgura.warmess;
+
+          import android.content.Intent;
+          import android.content.pm.PackageInfo;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.provider.Settings;
+          import android.view.WindowManager;
+
+          import androidx.core.content.FileProvider;
+
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+
+          @CapacitorPlugin(name = "WarMessNative")
+          public class WarMessNative extends Plugin {
+
+              /** Bloquea (true) o permite (false) capturas y grabación de pantalla. */
+              @PluginMethod
+              public void setSecure(final PluginCall call) {
+                  final boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+                  getActivity().runOnUiThread(new Runnable() {
+                      @Override
+                      public void run() {
+                          if (on) {
+                              getActivity().getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
+                          } else {
+                              getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                          }
+                          call.resolve();
+                      }
+                  });
+              }
+
+              /** Versión instalada y si Android deja instalar APKs desde esta app. */
+              @PluginMethod
+              public void getInfo(PluginCall call) {
+                  try {
+                      PackageInfo pi = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0);
+                      long code = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+                      boolean can = Build.VERSION.SDK_INT < 26 || getContext().getPackageManager().canRequestPackageInstalls();
+                      JSObject o = new JSObject();
+                      o.put("versionName", pi.versionName);
+                      o.put("versionCode", code);
+                      o.put("canInstall", can);
+                      call.resolve(o);
+                  } catch (Exception e) {
+                      call.reject("No se pudo leer la versión: " + e.getMessage());
+                  }
+              }
+
+              /** Abre el ajuste "Permitir desde esta fuente" de WarMess. */
+              @PluginMethod
+              public void openInstallSettings(PluginCall call) {
+                  try {
+                      Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getContext().getPackageName()));
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      getContext().startActivity(i);
+                      call.resolve();
+                  } catch (Exception e) {
+                      call.reject("No se pudo abrir el ajuste: " + e.getMessage());
+                  }
+              }
+
+              /** Descarga el APK nuevo (mostrando el progreso) y abre el instalador de Android. */
+              @PluginMethod
+              public void downloadAndInstall(final PluginCall call) {
+                  final String url = call.getString("url");
+                  if (url == null || url.length() == 0) {
+                      call.reject("Falta la dirección del APK");
+                      return;
+                  }
+                  new Thread(new Runnable() {
+                      @Override
+                      public void run() {
+                          try {
+                              File dir = new File(getContext().getCacheDir(), "updates");
+                              dir.mkdirs();
+                              File out = new File(dir, "WarMess.apk");
+                              if (out.exists()) out.delete();
+
+                              String cur = url;
+                              HttpURLConnection c = null;
+                              for (int hop = 0; hop < 8; hop++) {
+                                  c = (HttpURLConnection) new URL(cur).openConnection();
+                                  c.setInstanceFollowRedirects(false);
+                                  c.setConnectTimeout(20000);
+                                  c.setReadTimeout(30000);
+                                  c.setRequestProperty("User-Agent", "WarMess-App");
+                                  int code = c.getResponseCode();
+                                  if (code >= 300 && code < 400) {
+                                      String loc = c.getHeaderField("Location");
+                                      c.disconnect();
+                                      if (loc == null) throw new Exception("redirección vacía");
+                                      cur = new URL(new URL(cur), loc).toString();
+                                      continue;
+                                  }
+                                  if (code != 200) throw new Exception("HTTP " + code);
+                                  break;
+                              }
+
+                              long total = c.getContentLengthLong();
+                              InputStream in = c.getInputStream();
+                              FileOutputStream os = new FileOutputStream(out);
+                              byte[] buf = new byte[32768];
+                              long done = 0;
+                              int lastPct = -1;
+                              int n;
+                              while ((n = in.read(buf)) != -1) {
+                                  os.write(buf, 0, n);
+                                  done += n;
+                                  if (total > 0) {
+                                      int pct = (int) (done * 100 / total);
+                                      if (pct != lastPct) {
+                                          lastPct = pct;
+                                          JSObject p = new JSObject();
+                                          p.put("pct", pct);
+                                          notifyListeners("progress", p);
+                                      }
+                                  }
+                              }
+                              os.flush();
+                              os.close();
+                              in.close();
+                              c.disconnect();
+
+                              // Comprobación: un APK es un ZIP ("PK") y pesa más de 1 MB
+                              boolean ok = out.length() > 1000000;
+                              if (ok) {
+                                  java.io.FileInputStream fi = new java.io.FileInputStream(out);
+                                  int b1 = fi.read();
+                                  int b2 = fi.read();
+                                  fi.close();
+                                  ok = (b1 == 'P' && b2 == 'K');
+                              }
+                              if (!ok) throw new Exception("archivo inválido");
+
+                              Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".wmupdate", out);
+                              Intent i = new Intent(Intent.ACTION_VIEW);
+                              i.setDataAndType(uri, "application/vnd.android.package-archive");
+                              i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                              getContext().startActivity(i);
+                              call.resolve();
+                          } catch (Exception e) {
+                              call.reject("Descarga fallida: " + e.getMessage());
+                          }
+                      }
+                  }).start();
+              }
+          }
+          EOF
+          cat > $PKG/MainActivity.java <<'EOF'
+          package com.sxgura.warmess;
+
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(WarMessNative.class);
+                  super.onCreate(savedInstanceState);
+              }
+          }
+          EOF
+          cat > src/main/res/xml/wm_update_paths.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths xmlns:android="http://schemas.android.com/apk/res/android">
+              <cache-path name="wm_updates" path="updates/" />
+          </paths>
+          EOF
+          echo "$KS_B64" | base64 -d > wm.keystore
           python3 - <<'EOF'
-          p = "android/app/src/main/AndroidManifest.xml"
+          import os, re
+          # Manifiesto: permiso para instalar actualizaciones + proveedor de archivos
+          p = "src/main/AndroidManifest.xml"
           s = open(p, encoding="utf-8").read()
-          perms = ["CAMERA", "RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS", "VIBRATE", "POST_NOTIFICATIONS"]
+          perms = ["CAMERA", "RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS", "VIBRATE", "POST_NOTIFICATIONS", "REQUEST_INSTALL_PACKAGES"]
           add = "".join('    <uses-permission android:name="android.permission.%s" />\n' % x for x in perms if x not in s)
           s = s.replace("<application", add + "    <application", 1)
+          prov = '    <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.wmupdate" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/wm_update_paths" /></provider>\n'
+          assert "</application>" in s
+          s = s.replace("</application>", prov + "    </application>", 1)
           open(p, "w", encoding="utf-8").write(s)
+          # Gradle: firma fija + número de versión automático
+          p = "build.gradle"
+          g = open(p, encoding="utf-8").read()
+          vc = int(os.environ["VC"]) + 100
+          g, n1 = re.subn(r"versionCode\s+\d+", "versionCode %d" % vc, g, count=1)
+          g, n2 = re.subn(r'versionName\s+"[^"]*"', 'versionName "1.0.%d"' % vc, g, count=1)
+          sign = 'signingConfigs {\n        release {\n            storeFile file("wm.keystore")\n            storePassword System.getenv("KS_PASS")\n            keyAlias "warmess"\n            keyPassword System.getenv("KS_PASS")\n        }\n    }\n    buildTypes {'
+          g, n4 = re.subn(r"(buildTypes\s*\{\s*release\s*\{)", r"\1\n            signingConfig signingConfigs.release", g, count=1)
+          g, n3 = re.subn(r"buildTypes\s*\{", lambda m: sign, g, count=1)
+          assert n1 == 1 and n2 == 1 and n3 == 1 and n4 == 1, (n1, n2, n3, n4)
+          open(p, "w", encoding="utf-8").write(g)
           EOF
+          cd ../..
           npx cap sync android
 
-      - name: Compilar el APK
+      - name: Compilar el APK firmado
+        env:
+          KS_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: |
           cd app/android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk ../../WarMess.apk
+          ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk ../../WarMess.apk
+          ls -l ../../WarMess.apk
 
-      - name: Publicar el APK para descargarlo
+      - name: Publicar el APK
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTAS: ${{ inputs.notas }}
         run: |
-          gh release create "apk-${{ github.run_number }}" WarMess.apk --title "WarMess APK #${{ github.run_number }}" --notes "APK de WarMess. Descárgalo en el celular y ábrelo para instalar."
+          VCODE=$((VC + 100))
+          gh release create "v$VCODE" WarMess.apk --title "WarMess 1.0.$VCODE" --notes "$NOTAS"
+
+      - name: Publicar version.json (aviso de actualización)
+        continue-on-error: true
+        env:
+          NOTAS: ${{ inputs.notas }}
+          REPO: ${{ github.repository }}
+        run: |
+          VCODE=$((VC + 100))
+          python3 - <<'EOF'
+          import json, os
+          v = int(os.environ["VC"]) + 100
+          d = {"version": "1.0.%d" % v, "versionCode": v,
+               "url": "https://github.com/%s/releases/download/v%d/WarMess.apk" % (os.environ["REPO"], v),
+               "notes": os.environ.get("NOTAS") or "Mejoras y correcciones."}
+          open("version.json", "w", encoding="utf-8").write(json.dumps(d, ensure_ascii=False, indent=2))
+          EOF
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add version.json
+          git commit -m "version.json $VCODE" || echo "sin cambios"
+          git pull --rebase origin "${{ github.ref_name }}" || true
+          git push origin "HEAD:${{ github.ref_name }}"
