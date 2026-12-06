@@ -331,6 +331,11 @@ jobs:
           package com.sxgura.warmess;
 
           import android.os.Bundle;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebView;
+
+          import androidx.activity.OnBackPressedCallback;
+
           import com.getcapacitor.BridgeActivity;
 
           public class MainActivity extends BridgeActivity {
@@ -338,6 +343,25 @@ jobs:
               public void onCreate(Bundle savedInstanceState) {
                   registerPlugin(WarMessNative.class);
                   super.onCreate(savedInstanceState);
+                  // Botón / gesto "atrás": la app web decide qué cerrar; si no responde, pasa a segundo plano
+                  getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+                      @Override
+                      public void handleOnBackPressed() {
+                          try {
+                              WebView wv = getBridge().getWebView();
+                              wv.evaluateJavascript(
+                                  "(function(){try{return window.wmNativeBack?window.wmNativeBack():false}catch(e){return false}})()",
+                                  new ValueCallback<String>() {
+                                      @Override
+                                      public void onReceiveValue(String v) {
+                                          if (!"true".equals(v)) moveTaskToBack(true);
+                                      }
+                                  });
+                          } catch (Exception e) {
+                              moveTaskToBack(true);
+                          }
+                      }
+                  });
               }
           }
           EOF
