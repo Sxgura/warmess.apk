@@ -154,6 +154,13 @@ jobs:
                   });
               }
 
+              /** Manda la app a segundo plano (como "salir" en la mayoría de apps). */
+              @PluginMethod
+              public void exitApp(PluginCall call) {
+                  getActivity().moveTaskToBack(true);
+                  call.resolve();
+              }
+
               /** Versión instalada y si Android deja instalar APKs desde esta app. */
               @PluginMethod
               public void getInfo(PluginCall call) {
