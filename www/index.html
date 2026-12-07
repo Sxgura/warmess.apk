@@ -180,7 +180,7 @@ label.f{display:block;font-size:12.5px;font-weight:600;color:var(--mut);margin:1
 @keyframes pulse{0%,100%{opacity:.25;transform:scale(1)}50%{opacity:.8;transform:scale(1.05)}}
 .hero .brand{font-size:36px;margin-top:20px;background:linear-gradient(90deg,#fff,#b9c8ff);-webkit-background-clip:text;background-clip:text;color:transparent}
 .tag{font-size:14px;color:#a5a5ad;font-weight:500;margin-top:2px;letter-spacing:.2px}
-.logo svg{fill:none}
+.logo svg{fill:none}.logo svg path{fill:#fff}
 .foot{margin-top:22px;text-align:center;font-size:12px;line-height:1.6;color:#6e6e76}
 .foot b{color:#a5a5ad}
 .uwrap{position:relative}.uwrap span{position:absolute;left:14px;top:13px;color:var(--mut);font-size:16px}.uwrap .in{padding-left:30px}
@@ -1209,7 +1209,7 @@ button,a,.row,[data-act]{touch-action:manipulation}
   <div class="hero"><div class="logo xl"><svg viewBox="0 0 24 24"><use href="#lg"/></svg></div>
   <div class="brand">WarMess</div>
   <div class="tag">Plataforma de mensajería instantánea</div></div>
-  <button class="btn ghost" id="authBack" data-act="authBack" hidden style="margin:0 0 14px">← Volver a mi cuenta</button>
+  <button class="btn ghost sm" id="authBack" data-act="authBack" hidden style="margin:0 0 14px">← Volver a mi cuenta</button>
   <p class="lead">Para usar este servicio debes <b>registrarte</b>. Chatea en tiempo real con personas de todo el mundo.</p>
   <div class="card">
     <div class="tabs2"><button class="on" data-act="amode" data-m="in">Entrar</button><button data-act="amode" data-m="up">Crear cuenta</button></div>
@@ -1296,10 +1296,10 @@ button,a,.row,[data-act]{touch-action:manipulation}
 
 <!-- CUENTA RESTRINGIDA -->
 <div class="scr" id="blocked"><div class="center"><div class="box">
-  <div class="logo" style="margin:0 auto;background:linear-gradient(135deg,#ff453a,#c4271d)"><svg viewBox="0 0 24 24"><path d="M12 2 3 6v6c0 5 3.8 9.3 9 10 5.2-.7 9-5 9-10V6zm1 13h-2v-2h2zm0-4h-2V7h2z"/></svg></div>
+  <div class="logo" id="blkIco" style="margin:0 auto;background:linear-gradient(135deg,#ff453a,#c4271d)"><svg viewBox="0 0 24 24"><path d="M12 2 3 6v6c0 5 3.8 9.3 9 10 5.2-.7 9-5 9-10V6zm1 13h-2v-2h2zm0-4h-2V7h2z"/></svg></div>
   <div class="brand" style="font-size:24px" id="blkT">Cuenta restringida</div>
   <p class="lead" id="blkP"></p>
-  <div class="card"><button class="btn" data-act="ticket" style="margin-top:0">Solicitar revisión</button><button class="btn ghost" data-act="retry">Reintentar</button><button class="btn ghost" data-act="logout">Cerrar sesión</button></div>
+  <div class="card" id="blkCard"></div>
   <div id="tkList"></div>
   <div class="foot">WarMess · Plataforma de mensajería instantánea<br>Atentamente, <b>Sxgura Inc</b></div>
 </div></div></div>
@@ -1356,6 +1356,7 @@ button,a,.row,[data-act]{touch-action:manipulation}
 <div class="ov" id="ovAdm" data-close style="z-index:90"><div class="sheet" id="shAdm"></div></div>
 <input type="file" id="avFile" accept="image/*" hidden>
 <input type="file" id="fbFile" accept="image/*" hidden>
+<input type="file" id="tkFile" accept="image/*" hidden>
 <input type="file" id="imgFile" accept="image/*" hidden>
 <div class="sv" id="sv" hidden></div>
 <div class="lb" id="lb" hidden></div>
@@ -1596,6 +1597,8 @@ const openOv = (id) => $(id).classList.add("on");
 const closeOv = (id) => { $(id).classList.remove("on"); if(id === "ovInfo" && typeof vwStop === "function") vwStop(); };
 const closeAllOv = () => document.querySelectorAll(".ov.on").forEach((o) => o.classList.remove("on"));
 function setMsg(id, t, kind){ const e = $(id); e.className = "msg" + (t ? " " + (kind || "err") : ""); e.textContent = t || ""; }
+const msgTimers = new Map();
+function setMsgT(id, t, kind, ms_){ setMsg(id, t, kind); const old = msgTimers.get(id); if(old) clearTimeout(old); if(t) msgTimers.set(id, setTimeout(() => setMsg(id, ""), ms_ || 4500)); }
 function busy(btn, on, txt){ const b = typeof btn === "string" ? $(btn) : btn; if(!b) return; if(on){ b._t = b.textContent; b.disabled = true; if(txt) b.textContent = txt; } else { b.disabled = false; if(b._t) b.textContent = b._t; } }
 
 /* ================= ACCESO ================= */
@@ -1615,9 +1618,10 @@ async function emailSubmit(ev){
   if(amode === "up" && pw !== $("aPw2").value) return setMsg("aMsg", "Las contraseñas no coinciden.");
   setMsg("aMsg", ""); busy("aGo", true, amode === "up" ? "Creando…" : "Entrando…");
   try{
+    try{ const bl = await getDoc(doc(db, "wm_blocked_emails", em.toLowerCase())); if(bl.exists()){ busy("aGo", false); return setMsgT("aMsg", amode === "up" ? "Correo bloqueado. No puedes crear una cuenta con este correo en WarMess." : "Cuenta bloqueada. Este correo no puede volver a usarse en WarMess.", "err", 5000); } }catch(e){ console.log(e); }
     if(amode === "up"){ const c = await createUserWithEmailAndPassword(auth, em, pw); try{ await sendEmailVerification(c.user); }catch(e){ console.log(e); } }
     else await signInWithEmailAndPassword(auth, em, pw);
-  }catch(e){ setMsg("aMsg", authErr(e)); }
+  }catch(e){ setMsgT("aMsg", authErr(e), "err", 5000); }
   busy("aGo", false);
 }
 async function forgot(){
@@ -1695,7 +1699,14 @@ async function route(my){
     if(my && my !== seq) return;
     if(!s.exists()) return showOnb();
     prof = s.data();
-    if(prof.estado !== "activo") return showBlocked(prof.estado);
+    if(prof.estado === "suspendido" && prof.susHasta && ms(prof.susHasta) <= Date.now()){
+      try{
+        await updateDoc(doc(db, "wm_users", user.uid), { estado:"activo" });
+        if(prof.usuario) await updateDoc(doc(db, "wm_usernames", prof.usuario), { anulado:false }).catch((e) => console.log(e));
+      }catch(e){ console.log(e); }
+      return showBlocked(prof);
+    }
+    if(prof.estado !== "activo") return showBlocked(prof);
     if(!prof.usuario) return showUscr();
     try{ const p = await getDoc(doc(db, "wm_priv", user.uid)); priv = p.exists() ? p.data() : {}; }catch(e){ priv = {}; }
     enterApp();
@@ -1705,30 +1716,57 @@ async function route(my){
     try{ await signOut(auth); }catch(_){}
   }
 }
-function showBlocked(st){
-  const t = { suspendido:["Cuenta suspendida", "Tu cuenta ha sido suspendida por incumplimiento de nuestras normas. Si crees que es un error, solicita una revisión y nuestro equipo de soporte te responderá."],
-    bloqueado:["Cuenta bloqueada", "Tu cuenta ha sido bloqueada por incumplimiento de nuestras normas. Si crees que es un error, solicita una revisión."],
-    eliminado:["Cuenta eliminada", "Esta cuenta fue eliminada por incumplimiento de nuestras normas. Si crees que es un error, solicita una revisión."] }[st] || ["Cuenta restringida", "No puedes usar el servicio en este momento."];
-  $("blkT").textContent = t[0]; $("blkP").textContent = t[1]; scr("blocked");
-  try{ unsubTk && unsubTk(); }catch(e){}
+function showBlocked(prof){
+  const st = prof.estado; scr("blocked");
+  try{ unsubTk && unsubTk(); }catch(e){} unsubTk = null;
+  const ico = $("blkIco");
+  if(st !== "suspendido"){
+    ico.style.background = "linear-gradient(135deg,#ff453a,#c4271d)";
+    $("blkT").textContent = "Cuenta inhabilitada permanentemente";
+    $("blkP").textContent = "Hemos completado la verificación de tu cuenta y determinamos que no cumple nuestros Términos y condiciones. Tu cuenta y tu información quedaron eliminadas permanentemente y no podrás volver a acceder a ellas.";
+    $("blkCard").innerHTML = `<button class="btn ghost" data-act="logout">Cerrar sesión</button>`;
+    $("tkList").innerHTML = "";
+    return;
+  }
+  const hasta = prof.susHasta ? ms(prof.susHasta) : 0, vencida = hasta && hasta <= Date.now();
+  if(vencida){
+    ico.style.background = "linear-gradient(135deg,#34c759,#248a3d)";
+    $("blkT").textContent = "Cuenta restaurada";
+    $("blkP").textContent = "El tiempo de suspensión ya terminó. Tu cuenta se restauró; entra de nuevo sin escribir tus datos.";
+    $("blkCard").innerHTML = `<button class="btn" data-act="resumeAcc">Entrar</button><button class="btn ghost" data-act="logout">Cerrar sesión</button>`;
+    $("tkList").innerHTML = "";
+    return;
+  }
+  ico.style.background = "linear-gradient(135deg,#ff9f0a,#c76e00)";
+  $("blkT").textContent = "Cuenta suspendida";
+  $("blkP").textContent = (prof.susMotivo || "").trim() || "Tu cuenta ha sido suspendida por incumplimiento de nuestras normas.";
+  const hastaTxt = hasta ? "Suspendida hasta el " + fmtFull(hasta) + "." : "Suspendida hasta nuevo aviso.";
   unsubTk = onSnapshot(query(collection(db, "wm_tickets"), where("uid", "==", user.uid)), (s) => {
-    const ts = s.docs.map((d) => d.data({ serverTimestamps:"estimate" })).sort((a, b) => ms(b.creado) - ms(a.creado));
-    $("tkList").innerHTML = ts.map((x) => `<div class="tk"><b>Tu solicitud</b> · ${esc(fmtFull(ms(x.creado)))} <span class="pill ${x.estado === "abierto" ? "nuevo" : "revisado"}">${x.estado === "abierto" ? "en revisión" : esc(x.estado)}</span><br>${esc(x.mensaje)}${x.respuesta ? `<div class="rsp"><b>Respuesta de soporte:</b><br>${esc(x.respuesta)}</div>` : ""}</div>`).join("");
+    const ts = s.docs.map((d) => d.data({ serverTimestamps:"estimate" })).sort((a, b) => ms(b.creado) - ms(a.creado)), ya = ts.length > 0;
+    $("blkCard").innerHTML = `<p class="lead" style="margin:0 0 14px">${esc(hastaTxt)}</p><button class="btn" data-act="ticket" ${ya ? "disabled" : ""}>${ya ? "Ya enviaste tu solicitud" : "Solicitar revisión"}</button><button class="btn ghost" data-act="logout">Cerrar sesión</button>`;
+    $("tkList").innerHTML = ts.map((x) => `<div class="tk"><b>Tu solicitud</b> · ${esc(fmtFull(ms(x.creado)))} <span class="pill ${x.estado === "abierto" ? "nuevo" : "revisado"}">${x.estado === "abierto" ? "en revisión" : esc(x.estado)}</span><br>${esc(x.mensaje)}${(x.imgs || []).length ? `<div class="thms" style="margin-top:8px">${x.imgs.map((im) => `<img data-act="lbImg" src="${esc(im)}" alt="" style="width:62px;height:62px;object-fit:cover;border-radius:10px;margin:0 6px 6px 0">`).join("")}</div>` : ""}${x.respuesta ? `<div class="rsp"><b>Respuesta de soporte:</b><br>${esc(x.respuesta)}</div>` : ""}</div>`).join("");
   }, () => {});
 }
+let tkDraft = { imgs: [] };
 function ticketSheet(){
+  tkDraft = { imgs: [] };
   $("shTk").innerHTML = `<h2>Solicitar revisión<button class="ibtn" data-act="closeov" aria-label="Cerrar">${IC.x}</button></h2>
-    <p class="lead" style="margin:6px 0 0">Cuéntanos por qué crees que tu cuenta no debería estar restringida. Esto llega directamente a nuestro equipo.</p>
+    <p class="lead" style="margin:6px 0 0">Cuéntanos por qué crees que tu cuenta no debería estar restringida. Puedes adjuntar hasta 3 imágenes. Solo puedes enviar una solicitud por esta suspensión.</p>
     <label class="f">Correo de tu cuenta</label><input class="in" value="${esc(user.email || "")}" readonly>
     <label class="f" for="tkMsg">Tu mensaje</label><textarea class="in" id="tkMsg" rows="5" maxlength="800" placeholder="Explica qué pasó y por qué debemos revisar tu caso…" style="resize:none"></textarea>
+    <div class="thms" id="tkImgs"></div>
     <div class="msg" id="tkErr"></div><button class="btn" data-act="tkSend" id="tkGo">Enviar solicitud</button>`;
-  openOv("ovTk");
+  paintTk(); openOv("ovTk");
+}
+function paintTk(){
+  const b = $("tkImgs"); if(!b) return;
+  b.innerHTML = tkDraft.imgs.map((s, i) => `<div class="thm" style="background-image:url('${s}')"><button data-act="tkRm" data-n="${i}" aria-label="Quitar">×</button></div>`).join("") + (tkDraft.imgs.length < 3 ? `<button class="thm add" data-act="tkAdd" aria-label="Añadir imagen">+</button>` : "");
 }
 async function ticketSend(){
   const m = $("tkMsg").value.trim(); if(m.length < 10) return setMsg("tkErr", "Escribe al menos 10 caracteres.");
   busy("tkGo", true, "Enviando…");
   try{
-    await addDoc(collection(db, "wm_tickets"), { uid: user.uid, email: user.email || "", nombre: prof ? prof.nombre : "", usuario: prof ? prof.usuario || "" : "", estadoCuenta: prof ? prof.estado : "", mensaje: m, creado: serverTimestamp(), estado:"abierto" });
+    await addDoc(collection(db, "wm_tickets"), { uid: user.uid, email: user.email || "", nombre: prof ? prof.nombre : "", usuario: prof ? prof.usuario || "" : "", estadoCuenta: prof ? prof.estado : "", mensaje: m, imgs: tkDraft.imgs, creado: serverTimestamp(), estado:"abierto" });
     closeOv("ovTk"); toast("Solicitud enviada. Te responderemos aquí");
   }catch(e){ console.log(e); setMsg("tkErr", "No se pudo enviar. Inténtalo de nuevo."); busy("tkGo", false); }
 }
@@ -3465,7 +3503,7 @@ function renderNotes(){
   notesData.forEach((n) => {
     const t = ms(n.creado) || Date.now(); if(!last || !sameDay(last, t)){ h += `<div class="day">${esc(dayLabel(t))}</div>`; last = t; }
     const img = photoOk(n.img) ? n.img : "";
-    h += `<div class="b me ${img ? "img" : ""} ${img && !n.texto ? "oi" : ""} ${nsel.has(n.id) ? "sel" : ""}" data-n="${esc(n.id)}">${img ? `<div class="mimg"><img data-act="lbImg" src="${esc(img)}" alt="Imagen guardada" loading="lazy"><button class="mdots" data-act="noteImgMenu" data-n="${esc(n.id)}" aria-label="Más opciones">${DOTS}</button></div>` : ""}${n.texto ? `<span class="mt">${esc(n.texto)}</span>` : ""}<span class="tm">${esc(fmtT(t))}</span></div>`;
+    h += `<div class="mw me"><div class="b me ${img ? "img" : ""} ${img && !n.texto ? "oi" : ""} ${nsel.has(n.id) ? "sel" : ""}" data-n="${esc(n.id)}">${img ? `<div class="mimg"><img data-act="lbImg" src="${esc(img)}" alt="Imagen guardada" loading="lazy"><button class="mdots" data-act="noteImgMenu" data-n="${esc(n.id)}" aria-label="Más opciones">${DOTS}</button></div>` : ""}${n.texto ? `<span class="mt">${esc(n.texto)}</span>` : ""}<span class="tm">${esc(fmtT(t))}</span></div></div>`;
   });
   const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 90 || !el._init, pt = el.scrollTop;
   el.innerHTML = h; if(bottom){ el.scrollTop = el.scrollHeight; el._init = true; } else el.scrollTop = pt;
@@ -3940,10 +3978,11 @@ async function userSheet(uid, refresh){
   const p = aPriv.get(uid) || {}, v = p.datosVisita || {}, self = uid === me(), a = ageOf(p.nacimiento);
   const btns = [];
   if(!self && u.estado !== "eliminado"){
-    if(u.estado === "activo"){ btns.push(`<button class="btn sm bad" data-act="aset" data-u="${esc(uid)}" data-s="suspendido">Suspender</button>`, `<button class="btn sm bad" data-act="aset" data-u="${esc(uid)}" data-s="bloqueado">Bloquear</button>`); }
-    else btns.push(`<button class="btn sm ok" data-act="aset" data-u="${esc(uid)}" data-s="activo">Reactivar</button>`);
+    if(u.estado === "activo"){ btns.push(`<button class="btn sm bad" data-act="susGo" data-u="${esc(uid)}">Suspender</button>`); }
+    else btns.push(`<button class="btn sm ok" data-act="aset" data-u="${esc(uid)}" data-s="activo">Reactivar ahora</button>`);
     btns.push(`<button class="btn sm ghost" data-act="ainf" data-u="${esc(uid)}">Anotar infracción</button>`, `<button class="btn sm bad" data-act="adel" data-u="${esc(uid)}">Eliminar</button>`);
   }
+  const susInfo = u.estado === "suspendido" ? `<div class="kv"><span>Motivo</span><span style="text-align:right;max-width:62%">${esc(u.susMotivo || "—")}</span></div><div class="kv"><span>Suspendida hasta</span><span>${u.susHasta ? esc(fmtFull(ms(u.susHasta))) : "Sin plazo"}</span></div>` : "";
   const rows = (o) => Object.entries(o).filter(([k, x]) => x !== "" && x != null && typeof x !== "object" && !["lat", "lon", "offsetMin", "codigoPais"].includes(k)).map(([k, x]) => `<div class="kv"><span>${esc(VL[k] || k)}</span><span>${esc(x)}</span></div>`).join("");
   $("shAdm").dataset.k = "u";
   const html = `<h2>Usuario<button class="ibtn" data-act="closeov" aria-label="Cerrar">${IC.x}</button></h2>
@@ -3959,6 +3998,7 @@ async function userSheet(uid, refresh){
     <div class="kv"><span>Último ingreso</span><span>${esc(fmtFull(ms(p.ultimoIngreso)))}</span></div>
     <div class="kv"><span>N.º de ingresos</span><span>${esc(p.nVisitas ?? 0)}</span></div>
     ${v.lat != null && v.lon != null ? `<div class="kv"><span>Coordenadas</span><span><a style="color:var(--acc)" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps?q=${encodeURIComponent(v.lat + "," + v.lon)}">${esc(v.lat + ", " + v.lon)}</a></span></div>` : ""}
+    ${susInfo}
     ${btns.length ? `<div class="acts">${btns.join("")}</div>` : ""}
     ${u.estado !== "eliminado" ? `<div class="grp"><div class="gt">Verificación y rango</div><div class="fld"><label for="rgIn">Rango visible bajo el nombre (ej: Suscriptor, VIP, Verificado)</label><div style="display:flex;gap:8px"><input class="in" id="rgIn" maxlength="20" value="${esc(u.rango || "")}" placeholder="Verificado"><button class="btn sm" data-act="aVer" data-u="${esc(uid)}" style="flex:none">${u.verificado ? "Actualizar" : "Verificar"}</button></div>${u.verificado && !self ? `<button class="btn sm bad" data-act="aUnver" data-u="${esc(uid)}" style="margin-top:10px">Quitar verificación</button>` : ""}</div></div>` : ""}
     <h4 style="margin:18px 0 2px;color:var(--mut);font-size:13px;text-transform:uppercase;letter-spacing:.5px">Datos de la última visita</h4>${rows(v) || '<span style="color:var(--mut)">Sin datos.</span>'}
@@ -3994,17 +4034,50 @@ async function addInf(uid){
   try{ await updateDoc(doc(db, "wm_users", uid), { reg: rg }); toast("Infracción anotada"); }catch(e){ console.log(e); toast("No se pudo anotar. ¿Reglas v23 publicadas?"); }
 }
 async function setEstado(uid, st){
-  const u = aUsers.get(uid); if(!u || uid === me()) return;
-  const txt = { suspendido:"suspender", bloqueado:"bloquear", activo:"reactivar" }[st];
-  if(!(await askC(`¿Quieres ${txt} a ${u.nombre} (ID ${u.id})?` + (st !== "activo" ? "\n\nSu nombre de usuario quedará anulado." : "")))) return;
+  const u = aUsers.get(uid); if(!u || uid === me() || st !== "activo") return;
+  if(!(await askC(`¿Reactivar ahora a ${u.nombre} (ID ${u.id})?`))) return;
   try{
-    const rg = { inf: [], susp: 0, bloq: 0, ...(u.reg || {}) }; if(st === "suspendido") rg.susp++; if(st === "bloqueado") rg.bloq++;
-    await updateDoc(doc(db, "wm_users", uid), st === "activo" ? { estado: st } : { estado: st, reg: rg });
-    if(u.usuario){ try{ await updateDoc(doc(db, "wm_usernames", u.usuario), { anulado: st !== "activo" }); }catch(e){ console.log(e); } }
-    const em = ((aPriv.get(uid) || {}).email || "").toLowerCase();
-    if(em){ try{ if(st === "bloqueado") await setDoc(doc(db, "wm_blocked_emails", em), { email: em, motivo: "bloqueado", creado: serverTimestamp() }); else if(st === "activo") await deleteDoc(doc(db, "wm_blocked_emails", em)); }catch(e){ console.log(e); } }
-    toast("Listo");
-  }catch(e){ console.log(e); toast("No se pudo actualizar. ¿Reglas v16 publicadas?"); }
+    await updateDoc(doc(db, "wm_users", uid), { estado:"activo", susMotivo:"", susHasta:null });
+    if(u.usuario){ try{ await updateDoc(doc(db, "wm_usernames", u.usuario), { anulado:false }); }catch(e){ console.log(e); } }
+    toast("Cuenta reactivada");
+  }catch(e){ console.log(e); toast("No se pudo actualizar. ¿Reglas v32 publicadas?"); }
+}
+function suspendSheet(uid){
+  const u = aUsers.get(uid); if(!u || uid === me()) return;
+  const d = document.createElement("div"); d.className = "vmod askm";
+  d.innerHTML = `<div class="vcard">
+    <h3 style="margin:0 0 12px">Suspender a ${esc(u.nombre)}</h3>
+    <label class="f">Motivo (se le mostrará a la persona)</label>
+    <textarea class="in" id="susR" rows="3" maxlength="300" placeholder="Explica por qué se suspende la cuenta…" style="resize:none"></textarea>
+    <label class="f" style="margin-top:10px">Duración</label>
+    <div class="acts">
+      <button type="button" class="btn sm ghost" data-hh="12">12 horas</button>
+      <button type="button" class="btn sm ghost" data-hh="24">1 día</button>
+      <button type="button" class="btn sm ghost" data-hh="168">1 semana</button>
+      <button type="button" class="btn sm ghost" data-hh="720">1 mes</button>
+      <button type="button" class="btn sm ghost" data-hh="2160">3 meses</button>
+    </div>
+    <input class="in" id="susH" type="number" min="1" max="8760" placeholder="O escribe las horas" style="margin-top:8px">
+    <div class="msg" id="susErr"></div>
+    <div class="askb"><button class="btn ghost" data-k="0">Cancelar</button><button class="btn bad" data-k="1">Suspender</button></div></div>`;
+  document.body.appendChild(d);
+  d.addEventListener("click", (e) => { if(e.target === d) d.remove(); });
+  d.querySelectorAll("[data-hh]").forEach((b) => b.onclick = () => { d.querySelector("#susH").value = b.dataset.hh; });
+  d.querySelector('[data-k="0"]').onclick = () => d.remove();
+  d.querySelector('[data-k="1"]').onclick = async () => {
+    const motivo = (d.querySelector("#susR").value || "").trim().slice(0, 300), hh = +d.querySelector("#susH").value;
+    if(!(hh > 0)) return d.querySelector("#susErr").textContent = "Elige o escribe una duración en horas.";
+    await setSuspend(uid, motivo, hh); d.remove();
+  };
+}
+async function setSuspend(uid, motivo, horas){
+  const u = aUsers.get(uid); if(!u || uid === me()) return;
+  try{
+    const rg = { inf: [], susp: 0, bloq: 0, ...(u.reg || {}) }; rg.susp++;
+    await updateDoc(doc(db, "wm_users", uid), { estado:"suspendido", susMotivo: motivo || "", susHasta: Timestamp.fromMillis(Date.now() + horas * 3600000), susDesde: serverTimestamp(), reg: rg });
+    if(u.usuario){ try{ await updateDoc(doc(db, "wm_usernames", u.usuario), { anulado:true }); }catch(e){ console.log(e); } }
+    toast("Cuenta suspendida");
+  }catch(e){ console.log(e); toast("No se pudo suspender. ¿Reglas v32 publicadas?"); }
 }
 async function delUser(uid){
   const u = aUsers.get(uid); if(!u || uid === me()) return;
@@ -4162,7 +4235,7 @@ function renderLog(){
 function renderSop(){
   const c = $("acont"); if(!c) return;
   c.innerHTML = aTk.length ? aTk.map((t) => `<div class="acard"><span class="pill ${t.estado === "abierto" ? "nuevo" : "revisado"}" style="margin:0">${esc(t.estado)}</span> <b>${esc(t.nombre || "—")}</b> ${t.usuario ? "@" + esc(t.usuario) : ""} <span style="color:var(--mut)">· ${esc(t.email)} · cuenta ${esc(t.estadoCuenta)} · ${esc(fmtFull(ms(t.creado)))}</span>
-    <div class="ml">${esc(t.mensaje)}</div>${t.respuesta ? `<div class="ml" style="background:#12202f"><b>Tu respuesta:</b> ${esc(t.respuesta)}</div>` : ""}
+    <div class="ml">${esc(t.mensaje)}</div>${(t.imgs || []).length ? `<div class="ml" style="display:flex;gap:6px;flex-wrap:wrap">${t.imgs.map((im) => `<img data-act="lbImg" src="${esc(im)}" alt="" style="width:70px;height:70px;object-fit:cover;border-radius:10px">`).join("")}</div>` : ""}${t.respuesta ? `<div class="ml" style="background:#12202f"><b>Tu respuesta:</b> ${esc(t.respuesta)}</div>` : ""}
     <textarea class="in" id="tr_${esc(t.id)}" rows="2" maxlength="500" placeholder="Escribe una respuesta para el usuario…" style="margin-top:8px;resize:none"></textarea>
     <div class="acts"><button class="btn sm" data-act="tkRep" data-r="${esc(t.id)}">Responder</button><button class="btn sm ghost" data-act="auser" data-u="${esc(t.uid)}">Ver usuario</button>${t.estado === "abierto" ? `<button class="btn sm ghost" data-act="tkClose" data-r="${esc(t.id)}">Cerrar</button>` : ""}</div></div>`).join("") : `<div class="empty"><div class="big"><svg viewBox="0 0 24 24" class="bigi"><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.5V17H5A1.5 1.5 0 0 1 3.5 15.5V7A1.5 1.5 0 0 1 5 5.5z"/></svg></div>No hay solicitudes de soporte.</div>`;
 }
@@ -4577,6 +4650,8 @@ async function fbSend(){
 }
 { const ff = $("fbFile"); if(ff) ff.addEventListener("change", async () => { const f = ff.files[0]; ff.value = ""; if(!f) return; if(!/^image\//.test(f.type)) return toast("Elige una imagen.");
   try{ const d = await fileToImg(f, 1000, 280000); if(fbDraft.imgs.length < 2) fbDraft.imgs.push(d); paintFb(); }catch(e){ toast("No pude leer esa imagen."); } }); }
+{ const tf = $("tkFile"); if(tf) tf.addEventListener("change", async () => { const f = tf.files[0]; tf.value = ""; if(!f) return; if(!/^image\//.test(f.type)) return toast("Elige una imagen.");
+  try{ const d = await fileToImg(f, 1000, 280000); if(tkDraft.imgs.length < 3) tkDraft.imgs.push(d); paintTk(); }catch(e){ toast("No pude leer esa imagen."); } }); }
 
 /* --- invitaciones a grupos --- */
 let ginvs = [], unGinv = null, ginvSeen = null;
@@ -4618,7 +4693,7 @@ const A = {
   info: () => (isG(chats.get(cur)) ? groupInfo() : pgGo("peer", peerOf())), peerCopyU: () => { const u = pgStack.length ? pgStack[pgStack.length - 1].arg : null, p = peers.get(u) || {}; try{ navigator.clipboard.writeText("@" + String(p.usuario || "")); }catch(e){} toast("Usuario copiado"); }, peerCopy: () => { const u = pgStack.length ? pgStack[pgStack.length - 1].arg : null, p = peers.get(u) || {}; try{ navigator.clipboard.writeText(String(p.id || "")); }catch(e){} toast("ID copiado"); }, peerShare: () => peerShare(pgStack[pgStack.length - 1].arg), saveAp: saveApodo, block: () => setBlock(true), unblock: () => setBlock(false), repForm: reportForm, repSend: sendReport,
   older: () => { msgLimit += 40; olderFlag = true; subMsgs(); },
   admin: () => { if(typeof pgStack !== "undefined" && pgStack.length) pgClear(); openAdmin(); }, admClose, admPin: admPinGo, atab: (t) => setATab(t.dataset.t), auser: (t) => userSheet(t.dataset.u),
-  aset: (t) => setEstado(t.dataset.u, t.dataset.s), adel: (t) => delUser(t.dataset.u), repDone: (t) => repSet(t.dataset.r, true), repDel: (t) => repSet(t.dataset.r, false),
+  aset: (t) => setEstado(t.dataset.u, t.dataset.s), susGo: (t) => suspendSheet(t.dataset.u), resumeAcc: () => { scr("boot"); route(); }, tkAdd: () => $("tkFile").click(), tkRm: (t) => { tkDraft.imgs.splice(+t.dataset.n, 1); paintTk(); }, adel: (t) => delUser(t.dataset.u), repDone: (t) => repSet(t.dataset.r, true), repDel: (t) => repSet(t.dataset.r, false),
   aChat: (t) => chatSheet(t.dataset.c), aChatOp: (t) => adminChatOp(t.dataset.c, t.dataset.k, t.dataset.w), aVer: (t) => setVerif(t.dataset.u, true), aUnver: (t) => setVerif(t.dataset.u, false),
   tkRep: (t) => tkReply(t.dataset.r), tkClose: (t) => tkClose(t.dataset.r), unFree: (t) => freeUser(t.dataset.n, t.dataset.u), beFree: (t) => freeEmail(t.dataset.n),
   pgGo: (t) => pgGo(t.dataset.p, t.dataset.k ? { k: t.dataset.k } : undefined), pgBack: () => pgPop(false), pgPhoto, pfPhotoRm: () => saveFoto(""), pfEdit: (t) => pfEdit(t.dataset.k), pfSave: (t) => pfSave(t),
@@ -4664,7 +4739,7 @@ const A = {
   ainf: (t) => addInf(t.dataset.u), crChat: () => { const b = document.querySelector('#crDyn [data-act="crOpen"],#crDyn [data-act="crMsg"]'); if(b) b.click(); else toast("Cargando…"); },
   openBot, bfClear: () => { askC("¿Vaciar la conversación con BotFather?", { ok:"Vaciar", bad:true }).then((ok) => { if(ok){ bfSave([]); renderBot(); renderList(); } }); }, bfCmd: (t) => bfSend(t.dataset.c), botArch, botInfo, botArch2: () => { closeOv("ovInfo"); botArch(); }, vmodOk, avSend,
   menu: (t) => { const d = $("dmenu"); if(!d.hidden){ d.hidden = true; return; } const r = t.getBoundingClientRect();
-    d.innerHTML = `<button data-act="newGroup">${P(I5.plus)}<span>Crear grupo</span></button><button data-act="openBot" data-k="w">${botAv("xs", "w")}<span>WarMess${badge(VBADGE)}</span></button>${bfOk() ? `<button data-act="openBot" data-k="f">${botAv("xs", "f")}<span>BotFather${badge(VBADGE)}</span></button>` : ""}`;
+    d.innerHTML = `<button data-act="newGroup">${P(I5.plus)}<span>Crear grupo</span></button><button data-act="openBot" data-k="w">${botAv("xs", "w")}<span>WarMess</span></button>${bfOk() ? `<button data-act="openBot" data-k="f">${botAv("xs", "f")}<span>BotFather</span></button>` : ""}`;
     d.style.top = (r.bottom + 6) + "px"; d.style.right = Math.max(8, innerWidth - r.right) + "px"; d.hidden = false; }, menuProf: () => { closeOv("ovInfo"); openProfile(); }, menuLegal: () => { closeOv("ovInfo"); openOv("ovLegal"); }, friends: friendsSheet,
   fOpen: (t) => { closeOv("ovInfo"); openChat(t.dataset.c); }, creatorSheet, crMsg: (t) => { closeOv("ovInfo"); connectSheet(t.dataset.u); }, crOpen: (t) => { closeOv("ovInfo"); openChat(t.dataset.c); },
   stAdd: () => stAddMenu(), stGal: () => { closeOv("ovInfo"); imgTarget = "story"; $("imgFile").removeAttribute("capture"); $("imgFile").click(); }, stCam: () => { closeOv("ovInfo"); stCam(); }, stSecH: () => { stSecHv = !stSecHv; renderList(); }, stHideOk, stHideNo, stOpen: (t) => openStories(t.dataset.u), stText: () => stCompose({}), stSec: () => { stSecV = !stSecV; renderList(); }, stMenOk: () => { store.set("wm_men_intro", "1"); stMenPick(); }, stAud: (t) => stAudSet(t.dataset.m), stAudEd: (t) => stAudEdit(t.dataset.m), stAudGo: () => { closeOv("ovInfo"); stPublish(); }, stMen: (t) => stOpenMen(t.dataset.s), svMenu, svSave, svReport, svRepSend, svReshare, stMsgTo: (t) => { closeOv("ovInfo"); stClose(); const c = [...chats.values()].find((q) => !isG(q) && otherOf(q) === t.dataset.u); if(c) openChat(c.id); }, svClose: stClose, svPrev: () => stPrev(true), svNext: () => stNext(false, true), svHeart: stHeart, svViews: stViews, svDel: stDelete,
@@ -4753,77 +4828,6 @@ setAmode("in");
 /* Botón "Descarga la aplicación para Android": solo en navegador Android/PC, no dentro de la app ni en iPhone */
 function APKOK(){ try{ return !window.Capacitor && !/iPhone|iPad|iPod/i.test(navigator.userAgent); }catch(e){ return true; } }
 try{ if(APKOK()){ const x = document.getElementById("apkA"); if(x){ x.hidden = false; x.style.display = "block"; } } }catch(e){}
-
-</script>
-<script>
-/* WarMess · puente con la parte nativa de Android (solo actúa dentro de la app instalada) */
-(function(){
-try{
-  var C = window.Capacitor;
-  if(!C || !C.isNativePlatform || !C.isNativePlatform()) return;
-  var N = (C.Plugins && C.Plugins.WarMessNative) || (C.registerPlugin && C.registerPlugin("WarMessNative"));
-  if(!N) return;
-  var VURL = "https://apk.sxgura.xyz/version.json";
-
-  /* Protección de pantalla: wmSecure(true) bloquea capturas y grabación; wmSecure(false) la quita */
-  window.wmSecure = function(on){ try{ return N.setSecure({ on: !!on }); }catch(e){ return Promise.resolve(); } };
-  window.wmNative = N;
-  try{ N.getInfo().then(function(i){ window.wmAppVer = i.versionName; }).catch(function(){}); }catch(e){}
-
-  /* ---------- Aviso de nueva versión (estilo Telegram) ---------- */
-  var css = document.createElement("style");
-  css.textContent = "#wmUpd{position:fixed;left:0;right:0;top:0;z-index:2147483000;padding:calc(env(safe-area-inset-top,0px) + 10px) 12px 10px;background:linear-gradient(135deg,#1f6bff,#6a3df0);color:#fff;font:600 14px/1.35 system-ui,-apple-system,Roboto,sans-serif;box-shadow:0 6px 22px rgba(0,0,0,.45);transform:translateY(-110%);transition:transform .35s cubic-bezier(.2,.9,.3,1)}#wmUpd.on{transform:none}#wmUpd .r{display:flex;align-items:center;gap:10px}#wmUpd .t{flex:1;min-width:0}#wmUpd small{display:block;font-weight:500;opacity:.85;font-size:12.5px;margin-top:1px}#wmUpd button{border:0;border-radius:11px;padding:8px 14px;font:700 14px system-ui,sans-serif;cursor:pointer}#wmUpd .go{background:#fff;color:#2b3fd8}#wmUpd .go:disabled{opacity:.65}#wmUpd .x{background:rgba(255,255,255,.18);color:#fff;padding:8px 10px}#wmUpd .bar{height:4px;border-radius:3px;background:rgba(255,255,255,.28);margin-top:9px;overflow:hidden;display:none}#wmUpd .bar i{display:block;height:100%;width:0;background:#fff;transition:width .2s}";
-  document.head.appendChild(css);
-  var box = document.createElement("div"); box.id = "wmUpd";
-  box.innerHTML = '<div class="r"><div class="t"><span id="wmUt">Hay una nueva versión disponible</span><small id="wmUs"></small></div><button class="go" id="wmUg">Actualizar</button><button class="x" id="wmUx" aria-label="Cerrar">✕</button></div><div class="bar" id="wmUb"><i id="wmUi"></i></div>';
-  (document.body || document.documentElement).appendChild(box);
-  var $ = function(i){ return document.getElementById(i); };
-  var cur = null, busy = false;
-
-  function show(j){ cur = j; $("wmUt").textContent = "Hay una nueva versión disponible" + (j.version ? " (" + j.version + ")" : ""); $("wmUs").textContent = j.notes || "Toca Actualizar para instalarla."; $("wmUx").style.display = j.force ? "none" : ""; box.classList.add("on"); }
-  function hide(){ box.classList.remove("on"); }
-
-  async function check(manual){
-    try{
-      if(busy) return;
-      var info = await N.getInfo();
-      var r = await fetch(VURL + "?t=" + Date.now(), { cache: "no-store" });
-      if(!r.ok) throw 0;
-      var j = await r.json();
-      if(j && Number(j.versionCode) > Number(info.versionCode) && j.url){
-        var skip = ""; try{ skip = sessionStorage.getItem("wm_upd_skip") || ""; }catch(e){}
-        if(manual || String(j.versionCode) !== skip || j.force) show(j);
-      } else if(manual){ show({ version: "", notes: "Ya tienes la última versión.", url: "", versionCode: 0 }); $("wmUt").textContent = "WarMess está al día"; $("wmUg").style.display = "none"; setTimeout(function(){ hide(); $("wmUg").style.display = ""; }, 2600); }
-    }catch(e){}
-  }
-  window.wmCheckUpdate = function(){ return check(true); };
-
-  $("wmUx").onclick = function(){ if(cur){ try{ sessionStorage.setItem("wm_upd_skip", String(cur.versionCode)); }catch(e){} } hide(); };
-  $("wmUg").onclick = async function(){
-    if(busy || !cur || !cur.url) return;
-    try{
-      var info = await N.getInfo();
-      if(!info.canInstall){
-        $("wmUs").textContent = "Activa «Permitir de esta fuente» para WarMess, vuelve y toca Actualizar otra vez.";
-        await N.openInstallSettings(); return;
-      }
-      busy = true; $("wmUg").disabled = true; $("wmUg").textContent = "Descargando…"; $("wmUb").style.display = "block"; $("wmUi").style.width = "2%";
-      await N.addListener("progress", function(e){ if(e && e.pct >= 0){ $("wmUi").style.width = Math.max(2, e.pct) + "%"; $("wmUs").textContent = "Descargando… " + e.pct + "%"; } });
-      await N.downloadAndInstall({ url: cur.url });
-      $("wmUs").textContent = "Abriendo el instalador… toca «Instalar».";
-      setTimeout(function(){ busy = false; $("wmUg").disabled = false; $("wmUg").textContent = "Actualizar"; $("wmUb").style.display = "none"; }, 4000);
-    }catch(e){
-      busy = false; $("wmUg").disabled = false; $("wmUg").textContent = "Reintentar"; $("wmUb").style.display = "none";
-      $("wmUs").textContent = "No se pudo descargar. Revisa tu internet e inténtalo de nuevo.";
-    }
-  };
-
-  var last = 0;
-  function tick(){ var n = Date.now(); if(n - last > 20 * 60 * 1000){ last = n; check(false); } }
-  setTimeout(tick, 3500);
-  document.addEventListener("visibilitychange", function(){ if(!document.hidden) tick(); });
-}catch(e){}
-})();
 
 </script>
 </body>
