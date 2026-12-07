@@ -88,7 +88,7 @@ footer a{color:#9bb8ff;text-decoration:none}
     </a>
     <p class="hint" id="ver">Archivo APK · Android 7 o superior</p>
     <div class="note" id="ios"><b>Esta app es solo para Android.</b><br>En iPhone puedes usar WarMess desde el navegador: <a href="https://warmess.sxgura.xyz" style="color:#9bb8ff">warmess.sxgura.xyz</a></div>
-    <div class="note" id="started"><b>Descargando…</b> Cuando termine, abre el archivo <b>WarMess.apk</b> desde las notificaciones o la carpeta Descargas y toca <b>Instalar</b>.</div>
+    <div class="note" id="started"><b>Descargando…</b> Cuando termine, abre el archivo <b>WarMess.apk</b> desde las notificaciones o la carpeta Descargas y toca <b>Instalar</b>. Si ves que el panel se queda en «Descargando» pero ya llegó al 100 %, ciérralo: el archivo ya está en Descargas.</div>
     <div class="qrbox" id="qr"></div><p class="qrcap" id="qrc">Escanea el código con tu celular Android para descargar la app</p>
   </div>
 
@@ -155,6 +155,8 @@ function qrMatrix(text){
 var $ = function(i){ return document.getElementById(i); };
 var ua = navigator.userAgent || "", android = /Android/i.test(ua), ios = /iPhone|iPad|iPod/i.test(ua);
 $("dl").href = APK_URL;
+/* Si el APK está en esta misma página, se descarga directo sin abrir GitHub (evita que el panel se quede en "Descargando") */
+try{ fetch("WarMess.apk", { method:"HEAD", cache:"no-store" }).then(function(r){ if(r.ok){ $("dl").href = "WarMess.apk"; $("dl").setAttribute("download", "WarMess.apk"); } }).catch(function(){}); }catch(e){}
 $("dl").addEventListener("click", function(){ $("started").style.display = "block"; $("dlt").textContent = "Descargando…"; setTimeout(function(){ $("dlt").textContent = "Descargar para Android"; }, 4000); });
 if(ios){ $("dl").style.display = "none"; $("ver").style.display = "none"; $("ios").style.display = "block"; }
 else if(!android){
