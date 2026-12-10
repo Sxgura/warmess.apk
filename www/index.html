@@ -1377,6 +1377,77 @@ bt.appendChild(d);var n=+(sessionStorage.getItem("wm_wd")||0);window.addEventLis
 if(n<4){setTimeout(function(){var b=document.getElementById("boot");if(b&&b.classList.contains("on")){sessionStorage.setItem("wm_wd",n+1);location.reload();}},12000);}},9000);})();
 </script>
 
+<script>
+/* WarMess · puente con la parte nativa de Android (solo actúa dentro de la app instalada) */
+(function(){
+try{
+  var C = window.Capacitor;
+  if(!C || !C.isNativePlatform || !C.isNativePlatform()) return;
+  var N = (C.Plugins && C.Plugins.WarMessNative) || (C.registerPlugin && C.registerPlugin("WarMessNative"));
+  if(!N) return;
+  var VURL = "https://apk.sxgura.xyz/version.json";
+
+  /* Protección de pantalla: wmSecure(true) bloquea capturas y grabación; wmSecure(false) la quita */
+  window.wmSecure = function(on){ try{ return N.setSecure({ on: !!on }); }catch(e){ return Promise.resolve(); } };
+  window.wmNative = N;
+  try{ N.getInfo().then(function(i){ window.wmAppVer = i.versionName; }).catch(function(){}); }catch(e){}
+
+  /* ---------- Aviso de nueva versión (estilo Telegram) ---------- */
+  var css = document.createElement("style");
+  css.textContent = "#wmUpd{position:fixed;left:0;right:0;top:0;z-index:2147483000;padding:calc(env(safe-area-inset-top,0px) + 10px) 12px 10px;background:linear-gradient(135deg,#1f6bff,#6a3df0);color:#fff;font:600 14px/1.35 system-ui,-apple-system,Roboto,sans-serif;box-shadow:0 6px 22px rgba(0,0,0,.45);transform:translateY(-110%);transition:transform .35s cubic-bezier(.2,.9,.3,1)}#wmUpd.on{transform:none}#wmUpd .r{display:flex;align-items:center;gap:10px}#wmUpd .t{flex:1;min-width:0}#wmUpd small{display:block;font-weight:500;opacity:.85;font-size:12.5px;margin-top:1px}#wmUpd button{border:0;border-radius:11px;padding:8px 14px;font:700 14px system-ui,sans-serif;cursor:pointer}#wmUpd .go{background:#fff;color:#2b3fd8}#wmUpd .go:disabled{opacity:.65}#wmUpd .x{background:rgba(255,255,255,.18);color:#fff;padding:8px 10px}#wmUpd .bar{height:4px;border-radius:3px;background:rgba(255,255,255,.28);margin-top:9px;overflow:hidden;display:none}#wmUpd .bar i{display:block;height:100%;width:0;background:#fff;transition:width .2s}";
+  document.head.appendChild(css);
+  var box = document.createElement("div"); box.id = "wmUpd";
+  box.innerHTML = '<div class="r"><div class="t"><span id="wmUt">Hay una nueva versión disponible</span><small id="wmUs"></small></div><button class="go" id="wmUg">Actualizar</button><button class="x" id="wmUx" aria-label="Cerrar">✕</button></div><div class="bar" id="wmUb"><i id="wmUi"></i></div>';
+  (document.body || document.documentElement).appendChild(box);
+  var $ = function(i){ return document.getElementById(i); };
+  var cur = null, busy = false;
+
+  function show(j){ cur = j; $("wmUt").textContent = "Hay una nueva versión disponible" + (j.version ? " (" + j.version + ")" : ""); $("wmUs").textContent = j.notes || "Toca Actualizar para instalarla."; $("wmUx").style.display = j.force ? "none" : ""; box.classList.add("on"); }
+  function hide(){ box.classList.remove("on"); }
+
+  async function check(manual){
+    try{
+      if(busy) return;
+      var info = await N.getInfo();
+      var r = await fetch(VURL + "?t=" + Date.now(), { cache: "no-store" });
+      if(!r.ok) throw 0;
+      var j = await r.json();
+      if(j && Number(j.versionCode) > Number(info.versionCode) && j.url){
+        var skip = ""; try{ skip = sessionStorage.getItem("wm_upd_skip") || ""; }catch(e){}
+        if(manual || String(j.versionCode) !== skip || j.force) show(j);
+      } else if(manual){ show({ version: "", notes: "Ya tienes la última versión.", url: "", versionCode: 0 }); $("wmUt").textContent = "WarMess está al día"; $("wmUg").style.display = "none"; setTimeout(function(){ hide(); $("wmUg").style.display = ""; }, 2600); }
+    }catch(e){}
+  }
+  window.wmCheckUpdate = function(){ return check(true); };
+
+  $("wmUx").onclick = function(){ if(cur){ try{ sessionStorage.setItem("wm_upd_skip", String(cur.versionCode)); }catch(e){} } hide(); };
+  $("wmUg").onclick = async function(){
+    if(busy || !cur || !cur.url) return;
+    try{
+      var info = await N.getInfo();
+      if(!info.canInstall){
+        $("wmUs").textContent = "Activa «Permitir de esta fuente» para WarMess, vuelve y toca Actualizar otra vez.";
+        await N.openInstallSettings(); return;
+      }
+      busy = true; $("wmUg").disabled = true; $("wmUg").textContent = "Descargando…"; $("wmUb").style.display = "block"; $("wmUi").style.width = "2%";
+      await N.addListener("progress", function(e){ if(e && e.pct >= 0){ $("wmUi").style.width = Math.max(2, e.pct) + "%"; $("wmUs").textContent = "Descargando… " + e.pct + "%"; } });
+      await N.downloadAndInstall({ url: cur.url });
+      $("wmUs").textContent = "Abriendo el instalador… toca «Instalar».";
+      setTimeout(function(){ busy = false; $("wmUg").disabled = false; $("wmUg").textContent = "Actualizar"; $("wmUb").style.display = "none"; }, 4000);
+    }catch(e){
+      busy = false; $("wmUg").disabled = false; $("wmUg").textContent = "Reintentar"; $("wmUb").style.display = "none";
+      $("wmUs").textContent = "No se pudo descargar. Revisa tu internet e inténtalo de nuevo.";
+    }
+  };
+
+  var last = 0;
+  function tick(){ var n = Date.now(); if(n - last > 20 * 60 * 1000){ last = n; check(false); } }
+  setTimeout(tick, 3500);
+  document.addEventListener("visibilitychange", function(){ if(!document.hidden) tick(); });
+}catch(e){}
+})();
+
+</script>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, onAuthStateChanged,
