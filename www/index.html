@@ -107,6 +107,7 @@ label.f{display:block;font-size:12.5px;font-weight:600;color:var(--mut);margin:1
 .mh .t1{font-weight:700;font-size:16.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mh .t2{font-size:12.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mh .t2.on{color:var(--ok)}
+.mh .t2.typing,.row .sub.typing{color:var(--acc,#2f9bf0);font-style:italic}
 .msgs{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:12px 12px 6px;display:flex;flex-direction:column;gap:3px;background:radial-gradient(circle at 20% 10%,rgba(94,92,230,.06),transparent 50%),#0b0b0f}
 .b{max-width:80%;padding:8px 12px 6px;border-radius:18px;font-size:15.5px;line-height:1.38;white-space:pre-wrap;overflow-wrap:anywhere;position:relative;animation:bi .2s}
 @keyframes bi{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
@@ -1541,7 +1542,7 @@ async function fileToAvatar(file){
 /* ================= ESTADO ================= */
 let user = null, prof = null, priv = null, isAdm = false, seq = 0;
 let chats = new Map(), peers = new Map(), cur = null, msgsData = [], msgLimit = 40, ptab = "chats", qtxt = "", qSeq = 0, qRes = null;
-let unsubTk = null, unsubChats = null, unsubMsgs = null, unsubPeer = null, unsubSelf = null, statusT = null, verT = null, compSig = "", firstChats = true, olderFlag = false, firstMsgs = true;
+let unsubTk = null, unsubChats = null, unsubMsgs = null, unsubPeer = null, unsubSelf = null, unsubCfg = null, statusT = null, verT = null, compSig = "", firstChats = true, olderFlag = false, firstMsgs = true;
 let botK = "w", srch = false, sf = "all", avisos = [], unsubAv = null, botOn = false, avDeliv = new Set(), avSeen = new Set(), claimTried = false, imgTarget = "", stDraft = null, sv = null, stT = null, notesOn = false, unsubNotes = null, notesData = [], gaRes0 = null;
 let sel = new Set(), expT = null, noSeen = false, selChat = null, chatsP = new Map(), groupsP = new Map(), unsubGrp = null;
 let photo = { onb: null, prof: null }, avTarget = "onb", lastSend = 0, markBusy = false;
@@ -1591,6 +1592,26 @@ const fotoOf = (p) => (p && canSee(p, "foto")) ? p.foto : "";
 const readOn = (p) => !["off", "nadie", "no"].includes(((p && p.priv) || {}).lect);
 const readVisible = (p) => !p || isCreatorP(prof) || isCreatorP(p) || readOn(p);
 const peerOnline = (p) => p && canSee(p, "ult") && p.estado === "activo" && Date.now() - ms(p.ultimaConexion) < ONLINE_MS;
+const blkMode = (c) => (c && c.bloqueadoPor) ? (c.bloqMode || "msg") : "";
+const fullBlocked = (c) => blkMode(c) === "full";
+const TYPING_MS = 6000;
+function typingInfo(c){
+  if(!c || !c.typingUid || c.typingUid === me()) return null;
+  if(Date.now() - (c.typingAt || 0) >= TYPING_MS) return null;
+  return { kind: c.typingKind === "rec" ? "rec" : "msg", name: isG(c) ? ((peers.get(c.typingUid) || {}).nombre || "Alguien").split(" ")[0] : "" };
+}
+let typingSent = 0, typingClearT = null;
+function notifyTyping(c, kind){
+  if(!c || c.estado !== "activo" || c.bloqueadoPor) return;
+  clearTimeout(typingClearT); typingClearT = setTimeout(() => clearTyping(c), 3500);
+  const now = Date.now(); if(kind === c._lastTyK && now - typingSent < 2500) return; typingSent = now; c._lastTyK = kind;
+  updateDoc(doc(db, colOf(c), c.id), { typingUid: me(), typingAt: now, typingKind: kind || "msg" }).catch(() => {});
+}
+function clearTyping(c){
+  clearTimeout(typingClearT); if(!c) return;
+  const live = chats.get(c.id) || c; if(live.typingUid !== me()) return;
+  updateDoc(doc(db, colOf(c), c.id), { typingUid:"", typingAt: Date.now(), typingKind:"" }).catch(() => {});
+}
 
 function scr(n){ document.querySelectorAll(".scr").forEach((s) => s.classList.toggle("on", s.id === n)); }
 const openOv = (id) => $(id).classList.add("on");
@@ -1863,8 +1884,9 @@ function enterApp(){
       else if(store.get(k) === "1"){ store.set(k, "0"); enforceLimit(); }
     }catch(e){}
     if(isAdm && prof.id !== "222222" && !claimTried){ claimTried = true; claimCreatorId(); }
-    if(prof.estado !== "activo"){ teardownLive(); showBlocked(prof.estado); }
+    if(prof.estado !== "activo"){ teardownLive(); showBlocked(prof); }
   }, () => {});
+  unsubCfg = onSnapshot(doc(db, "wm_config", "mod"), (s) => { modCfg = s.exists() ? { autoSeg:+s.data().autoSeg || 0, autoMin:+s.data().autoMin || 0 } : { autoSeg:0, autoMin:0 }; }, () => {});
   startSession();
   if(isAdm && (prof.rango !== "Creador" || !prof.verificado)) updateDoc(doc(db, "wm_users", user.uid), { verificado:true, rango:"Creador" }).catch(() => {});
 }
@@ -1985,15 +2007,17 @@ async function lsArchive(){ const cs = lsChats(), on = !cs.every(isArch); try{ a
 async function lsDelete(){ const cs = lsChats(); if(!cs.length) return; if(!(await askC(cs.length === 1 ? "¿Eliminar este chat de tu lista? Se vaciará para ti; si la otra persona te escribe, volverá a aparecer." : "¿Eliminar " + cs.length + " chats de tu lista? Se vaciarán para ti."))) return;
   try{ await Promise.all(cs.map((c) => { const k = keyOf(c, me()); return updateDoc(doc(db, colOf(c), c.id), { ["limpiado" + k]: serverTimestamp(), ["borrado" + k]: serverTimestamp() }); })); toast("Chats eliminados"); }catch(e){ console.log(e); toast("No se pudo eliminar."); } lsel = new Set(); lsSync(); }
 async function lsBlock(){ const cs = lsChats().filter((c) => !isG(c)); if(!cs.length){ toast("Solo puedes bloquear contactos."); return; } const on = !cs.every((c) => c.bloqueadoPor === me());
-  if(on && !(await askC(cs.length === 1 ? "¿Bloquear a este contacto? No podrán enviarse mensajes." : "¿Bloquear " + cs.length + " contactos?"))) return;
-  try{ await Promise.all(cs.map((c) => updateDoc(doc(db, colOf(c), c.id), { bloqueadoPor: on ? me() : "" }))); toast(on ? "Bloqueado" : "Desbloqueado"); }catch(e){ toast("No se pudo actualizar."); } lsel = new Set(); lsSync(); }
+  if(on){ blockModeSheet(cs.map((c) => c.id)); return; }
+  try{ await Promise.all(cs.map((c) => updateDoc(doc(db, colOf(c), c.id), { bloqueadoPor:"", bloqMode:"" }))); toast("Desbloqueado"); }catch(e){ toast("No se pudo actualizar."); } lsel = new Set(); lsSync(); }
 function lsMore(){ const cs = lsChats(), blk = cs.filter((c) => !isG(c)).length && cs.filter((c) => !isG(c)).every((c) => c.bloqueadoPor === me());
   $("shInfo").innerHTML = `<h2>Opciones<button class="ibtn" data-act="closeov" aria-label="Cerrar">${IC.x}</button></h2><div class="grp" style="margin-top:12px"><button class="li" data-act="lsArch"><span>${cs.length && cs.every(isArch) ? "Desarchivar" : "Archivar"}</span></button><button class="li" data-act="lsBlk"><span>${blk ? "Desbloquear" : "Bloquear"}</span></button><button class="li red" data-act="lsDel"><span>Eliminar</span></button></div>`; openOv("ovInfo"); }
 function chatRow(c){
   const g = isG(c), p = g ? null : peers.get(otherOf(c)), nm = nameOf(c), un = unreadOf(c);
   const cleared = ms(c.ultimoMsgAt) <= myClear(c);
   let sub = c.estado === "pendiente" ? "Solicitud enviada · esperando respuesta" : cleared ? "" : (c.ultimoMsg ? (c.ultimoDe === me() ? "Tú: " : (g && c.ultimoDe ? ((peers.get(c.ultimoDe) || {}).nombre || "").split(" ")[0] + ": " : "")) + (c.ultimoMsg === "👍" ? "Me gusta" : c.ultimoMsg === "Te mencionaron." ? (c.ultimoDe === me() ? "Mención en tu estado" : "@ Te mencionaron.") : c.ultimoMsg) : (!c.ultimoDe ? (g ? "Grupo nuevo" : "Conectados · escribe el primer mensaje") : ""));
-  return `<button class="row ${c.id === cur ? "sel" : ""} ${lsel.has(c.id) ? "lsd" : ""}" data-act="open" data-c="${esc(c.id)}"><span class="avt" data-act="avQuick" data-c="${esc(c.id)}" role="button" aria-label="Ver foto e información">${g ? avG(nm, c.foto) : av(nm, fotoOf(p))}${!g && c.estado === "activo" && peerOnline(p) ? '<i class="odot"></i>' : ""}${lsel.has(c.id) ? `<i class="lck">${LSCK}</i>` : ""}</span><div class="mid"><div class="nm">${g ? "" : ""}${esc(nm)}${badge(p)}</div><div class="sub ${un ? "un" : ""}">${esc(sub)}</div></div><div class="meta"><span>${esc(fmtList(ms(c.ultimoMsgAt)))}</span>${un ? `<span class="unr n">${uncOf(c)}</span>` : ""}</div></button>`;
+  let subCls = un ? "un" : "";
+  if(c.estado === "activo" && !c.bloqueadoPor){ const ti = typingInfo(c); if(ti){ sub = ti.kind === "rec" ? (g ? ti.name + " está grabando un audio…" : "grabando un audio…") : (g ? ti.name + " está escribiendo…" : "escribiendo…"); subCls += " typing"; } }
+  return `<button class="row ${c.id === cur ? "sel" : ""} ${lsel.has(c.id) ? "lsd" : ""}" data-act="open" data-c="${esc(c.id)}"><span class="avt" data-act="avQuick" data-c="${esc(c.id)}" role="button" aria-label="Ver foto e información">${g ? avG(nm, c.foto) : av(nm, fotoOf(p))}${!g && c.estado === "activo" && !c.bloqueadoPor && peerOnline(p) ? '<i class="odot"></i>' : ""}${lsel.has(c.id) ? `<i class="lck">${LSCK}</i>` : ""}</span><div class="mid"><div class="nm">${g ? "" : ""}${esc(nm)}${badge(p)}</div><div class="sub ${subCls}">${esc(sub)}</div></div><div class="meta"><span>${esc(fmtList(ms(c.ultimoMsgAt)))}</span>${un ? `<span class="unr n">${uncOf(c)}</span>` : ""}</div></button>`;
 }
 const qMode = () => { const q = qtxt.trim(), raw = q.replace(/^@/, ""); if(/^\d+$/.test(raw)) return "id"; if(raw && (q.startsWith("@") || raw.length >= 3)) return "u"; return ""; };
 const ICA = '<svg viewBox="0 0 24 24"><path d="M4 5.5h16v3.5H4zM5.5 9v9.5a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V9"/><path d="M12 11.5v5M9.8 14.6 12 16.8l2.2-2.2"/></svg>';
@@ -2165,8 +2189,9 @@ function renderHeader(){
   { const cb = $("callB"); if(cb) cb.hidden = isG(c) || c.estado !== "activo"; }
   if(isG(c)){
     $("mhAv").innerHTML = avG(c.nombre, c.foto, "sm"); $("mhN").innerHTML = "" + esc(c.nombre);
-    let t = (c.miembros || []).length + " miembros"; if(c.estado === "suspendido") t = "Grupo suspendido"; else if(tempOf(c) !== "off") t += " · " + TEMP_LBL[tempOf(c)];
-    $("mhS").textContent = t; $("mhS").className = "t2"; return;
+    let t = (c.miembros || []).length + " miembros", ty = false; if(c.estado === "suspendido") t = "Grupo suspendido"; else if(tempOf(c) !== "off") t += " · " + TEMP_LBL[tempOf(c)];
+    if(c.estado === "activo"){ const ti = typingInfo(c); if(ti){ t = ti.kind === "rec" ? ti.name + " está grabando un audio…" : ti.name + " está escribiendo…"; ty = true; } }
+    $("mhS").textContent = t; $("mhS").className = "t2" + (ty ? " typing" : ""); return;
   }
   const p = peers.get(otherOf(c)), nm = nameOf(c);
   $("mhAv").innerHTML = av(nm, fotoOf(p), "sm"); $("mhN").innerHTML = esc(nm) + badge(p);
@@ -2179,7 +2204,8 @@ function renderHeader(){
   else if(!canSee(p, "ult")) t = "";
   else{ const l = ms(p.ultimaConexion); t = l ? (sameDay(l, Date.now()) ? "últ. vez hoy a las " + fmtT(l) : sameDay(l, Date.now() - 864e5) ? "últ. vez ayer a las " + fmtT(l) : "últ. vez " + new Date(l).toLocaleDateString("es-CO")) : ""; }
   if(tempOf(c) !== "off" && c.estado === "activo") t = (t ? t + " · " : "") + "" + TEMP_LBL[tempOf(c)];
-  s.textContent = t; s.className = "t2" + (on ? " on" : "");
+  let ty = false; if(c.estado === "activo" && !c.bloqueadoPor){ const ti = typingInfo(c); if(ti){ t = ti.kind === "rec" ? "grabando un audio…" : "escribiendo…"; on = false; ty = true; } }
+  s.textContent = t; s.className = "t2" + (on ? " on" : "") + (ty ? " typing" : "");
 }
 function renderComp(){
   const c = chats.get(cur), w = $("compWrap"); if(!c || !w) return;
@@ -2191,9 +2217,9 @@ function renderComp(){
     w.innerHTML = `<div id="rplWrap"></div><div class="emop" id="emoP" hidden></div><form class="comp" id="cForm" autocomplete="off"><button class="cb" type="button" data-act="cPlus" aria-label="Más">${PLUSI}</button><button class="cb" type="button" data-act="chatCam" aria-label="Cámara">${CAMI}</button><button class="cb" type="button" data-act="chatImg" aria-label="Galería">${GALI}</button><button class="cb cmic" type="button" data-act="cMic" aria-label="Nota de voz">${MICI}</button><div class="cpill"><textarea id="cTxt" rows="1" maxlength="1000" placeholder="${tempOf(c) !== "off" ? "Mensaje temporal" : "Mensaje"}" enterkeyhint="send"></textarea><button class="cb cem" type="button" data-act="cEmoji" aria-label="Emojis">${SMII}</button></div><button class="send" type="submit" aria-label="Enviar"><span class="sq">${qrOf(c.id) ? `<span class="qre">${qrOf(c.id)}</span>` : THUMB}</span><span class="ss">${IC.send}</span></button></form>`;
     const ta = $("cTxt"); ta.value = draft; paintReply();
     const fit = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 130) + "px"; };
-    const hasT = () => $("cForm") && $("cForm").classList.toggle("has", !!ta.value.trim()); ta.addEventListener("input", () => { fit(); hasT(); }); hasT();
+    const hasT = () => $("cForm") && $("cForm").classList.toggle("has", !!ta.value.trim()); ta.addEventListener("input", () => { fit(); hasT(); notifyTyping(c, "msg"); }); hasT();
     ta.addEventListener("keydown", (e) => { if(e.key === "Enter" && !e.shiftKey && !e.isComposing && !matchMedia("(pointer:coarse)").matches){ e.preventDefault(); $("cForm").requestSubmit(); } });
-    $("cForm").addEventListener("submit", (e) => { e.preventDefault(); if(ta.value.trim()) sendMsg(); else sendMsg({ text: qrOf(cur) || "👍" }); });
+    $("cForm").addEventListener("submit", (e) => { e.preventDefault(); clearTyping(c); if(ta.value.trim()) sendMsg(); else sendMsg({ text: qrOf(cur) || "👍" }); });
     if(!matchMedia("(pointer:coarse)").matches) ta.focus();
   }else if(c.estado === "pendiente" && c.solicita !== me()){
     w.innerHTML = `<div class="lockbar">Esta persona quiere conectarse contigo.<div class="acts" style="justify-content:center"><button class="btn sm" data-act="accept" data-c="${esc(c.id)}">Aceptar</button><button class="btn sm ghost" data-act="reject" data-c="${esc(c.id)}">Rechazar</button></div></div>`;
@@ -2320,7 +2346,8 @@ async function recStart(){
   const r = rec = { mr, stream, chunks:[], t0:Date.now(), cid:c.id, send:false, tm:0, ac:null };
   mr.ondataavailable = (e) => { if(e.data && e.data.size) r.chunks.push(e.data); };
   mr.onstop = async () => {
-    clearInterval(r.tm); stream.getTracks().forEach((t) => t.stop()); try{ r.ac && r.ac.close(); }catch(_){} const el = $("recBar"); if(el) el.remove(); if(rec === r) rec = null; compSig = ""; try{ renderComp(); }catch(_){}
+    clearInterval(r.tm); clearInterval(r.tyI); stream.getTracks().forEach((t) => t.stop()); try{ r.ac && r.ac.close(); }catch(_){} const el = $("recBar"); if(el) el.remove(); if(rec === r) rec = null; compSig = ""; try{ renderComp(); }catch(_){}
+    { const cc0 = chats.get(r.cid); if(cc0) clearTyping(cc0); }
     if(!r.send) return; const dur = Math.min(REC_MAX, Math.max(1, Math.round((Date.now() - r.t0) / 1000))), blob = new Blob(r.chunks, { type: mr.mimeType || mt || "audio/webm" });
     if(blob.size < 600) return toast("La nota de voz quedó vacía.");
     const url = await new Promise((res) => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = () => res(""); f.readAsDataURL(blob); });
@@ -2329,6 +2356,7 @@ async function recStart(){
     const el2 = $("msgs"); if(el2) setTimeout(() => { el2.scrollTop = el2.scrollHeight; }, 60);
   };
   mr.start(250);
+  notifyTyping(c, "rec"); r.tyI = setInterval(() => { const cc0 = chats.get(r.cid); if(cc0) notifyTyping(cc0, "rec"); }, 3000);
   const w = $("compWrap"); const bar = document.createElement("div"); bar.className = "recbar"; bar.id = "recBar";
   bar.innerHTML = `<button class="rb rx" data-act="recX" aria-label="Cancelar">${P('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>')}</button><span class="rdot"></span><span class="rt" id="recT">0:00</span><span class="rw">${Array.from({ length:22 }, (_, i) => `<i style="animation-delay:${(i % 7) * 90}ms"></i>`).join("")}</span><span class="rmax">/ 1:00</span><button class="rb rs" data-act="recGo" aria-label="Enviar nota de voz">${IC.send}</button>`;
   w.appendChild(bar);
@@ -2519,10 +2547,10 @@ function selInfo(){
 function selReply(){ const m = selMsgs()[0]; sel = new Set(); renderMsgs(); if(m) replyTo(m.id); }
 function selSave(){ const m = selMsgs()[0]; if(m && photoOk(m.img)) saveImg(m.img); sel = new Set(); renderMsgs(); }
 function selDelSheet(){
-  const ms_ = selMsgs(); if(!ms_.length) return; const c0 = chats.get(cur), allMine = ms_.every((m) => m.de === me() || gPerm(c0, "borrar"));
+  const ms_ = selMsgs(); if(!ms_.length) return;
   $("shInfo").innerHTML = `<h2>¿Eliminar ${ms_.length === 1 ? "este mensaje" : ms_.length + " mensajes"}?<button class="ibtn" data-act="closeov" aria-label="Cerrar">${IC.x}</button></h2>
-    <p class="lead" style="margin:6px 0 0">${allMine ? "Puedes eliminarlos para ambos o solo para ti." : "Solo puedes eliminar para todos los mensajes que enviaste tú. Los demás se quitarán solo de tu vista."}</p>
-    <div class="grp" style="margin-top:16px">${allMine ? `<button class="li red" data-act="delAll">${P('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>')}<span>Eliminar para todos</span></button>` : ""}
+    <p class="lead" style="margin:6px 0 0">Solo se quita de tu vista. Un mensaje solo puede eliminarse para todos desde el panel del administrador.</p>
+    <div class="grp" style="margin-top:16px">
       <button class="li red" data-act="delMe">${P('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>')}<span>Eliminar para mí</span></button>
       <button class="li" data-act="closeov">${IC.x}<span>Cancelar</span></button></div>`;
   openOv("ovInfo");
@@ -2547,7 +2575,7 @@ async function markRead(){
   if(unseen.length){
     try{
       const b = writeBatch(db);
-      unseen.slice(0, 200).forEach((m) => { const u = { vistoEn: serverTimestamp() }; if(m.ins) u.expira = Timestamp.fromMillis(Date.now() + 10000); b.update(doc(db, colOf(c), c.id, "msgs", m.id), u); });
+      unseen.slice(0, 200).forEach((m) => { const u = { vistoEn: serverTimestamp() }; if(m.ins) u.expira = Timestamp.fromMillis(Date.now() + 10000); else if(!m.expira && modCfg.autoMin > 0) u.expira = Timestamp.fromMillis(Date.now() + modCfg.autoMin * 60000); b.update(doc(db, colOf(c), c.id, "msgs", m.id), u); });
       await b.commit();
     }catch(e){ noSeen = true; console.log("Visto:", e); }
   }
@@ -2559,7 +2587,7 @@ function postMsg(c, o){
   const tmp = tempOf(c), data = { de: me(), texto: (o.text || "").slice(0, 1000), creado: serverTimestamp() };
   if(o.img) data.img = o.img; if(o.resp) data.resp = o.resp;
   if(o.aud){ data.aud = o.aud; data.dur = o.dur || 1; data.audExp = Timestamp.fromMillis(Date.now() + 864e5 - 6e5); }
-  if(tmp === "24h") data.expira = Timestamp.fromMillis(Date.now() + 864e5); else if(tmp === "ins") data.ins = true;
+  if(tmp === "24h") data.expira = Timestamp.fromMillis(Date.now() + 864e5); else if(tmp === "ins") data.ins = true; else if(modCfg.autoSeg > 0) data.expira = Timestamp.fromMillis(Date.now() + Math.min(modCfg.autoSeg, 89000) * 1000);
   const bt = writeBatch(db), mref = doc(collection(db, colOf(c), c.id, "msgs")); bt.set(mref, data);
   const prev = o.aud ? "Nota de voz" : o.img ? (o.text ? "Foto · " + o.text.slice(0, 60) : "Foto") : (o.text || "").slice(0, 80);
   bt.update(doc(db, colOf(c), c.id), { ultimoMsg: tmp === "off" ? prev : "Mensaje temporal", ultimoMsgAt: serverTimestamp(), ultimoDe: me() });
@@ -3031,6 +3059,7 @@ async function openStoryById(sid){
   sv = { u: s.uid, p: p || {}, ids: [sid], i: 0, t: null, heart: false }; $("sv").hidden = false; document.body.classList.add("svon"); showStory();
 }
 function openStories(u){
+  if(u !== me() && !isCreatorP(prof)){ const cid = [me(), u].sort().join("_"); const cB = chats.get(cid); if(fullBlocked(cB) && cB.bloqueadoPor !== me()) return toast("No puedes ver los estados de esta persona."); }
   const p = u === me() ? prof : peers.get(u), hs = visHist(p).sort((a, b) => a.t - b.t); if(!hs.length) return;
   const seen = seenSet(); let i = hs.findIndex((h) => !seen.has(h.id)); if(u === me() || i < 0) i = 0;
   sv = { u, p, ids: hs.map((h) => h.id), i, t: null, heart: false };
@@ -3159,7 +3188,7 @@ function vwPaint(id){
   const ctr = isCreatorP(prof), off = myPriv().estv === "off" && !ctr, list = v.filter((x) => x.corazon || ctr || (!x.oculto && !off));
   box.innerHTML = `<div class="svvh"><b>Visto por ${list.length}</b><span class="gr"></span><button class="ibtn" data-act="svDel" aria-label="Eliminar estado">${TRASH}</button><button class="ibtn" data-act="closeov" aria-label="Cerrar">${IC.x}</button></div>
       ${off ? `<p class="fine" style="margin:0 4px 10px;text-align:left">Desactivaste las confirmaciones de Estados: solo ves quién reaccionó con corazón.</p>` : ""}
-      <div class="svvl">${list.length ? list.map((x) => { const p = peers.get(x.viewer) || {}, shown = ctr || (!x.oculto && !off), cid = [me(), x.viewer].sort().join("_"), can = chats.has(cid); return `<div class="svvr"><span class="pka">${av(p.nombre || "?", fotoOf(p), "sm")}${x.corazon ? `<i class="svvh2">${HEART(true)}</i>` : ""}</span><div class="mid"><div class="nm">${esc(p.nombre || "Usuario")}${badge(p)}</div><div class="sub">${shown ? esc(agoLbl(ms(x.vistoEn))) : "Reaccionó " + esc(agoLbl(ms(x.corazonEn || x.vistoEn)))}${ctr && x.oculto ? " · vista oculta" : ""}</div>${vsBlock(x)}</div>${can ? `<button class="ibtn" data-act="stMsgTo" data-u="${esc(x.viewer)}" aria-label="Enviar mensaje">${CHATI}</button>` : ""}</div>`; }).join("") : '<div class="empty">Aún nadie ha visto este estado.</div>'}</div>`;
+      <div class="svvl">${list.length ? list.map((x) => { const p = peers.get(x.viewer) || {}, shown = ctr || (!x.oculto && !off), cid = [me(), x.viewer].sort().join("_"), can = chats.has(cid); return `<div class="svvr"><span class="pka">${av(p.nombre || "?", fotoOf(p), "sm")}${x.corazon ? `<i class="svvh2">${HEART(true)}</i>` : ""}</span><div class="mid"><div class="nm">${esc(p.nombre || "Usuario")}${badge(p)}</div><div class="sub">${shown ? esc(agoLbl(ms(x.vistoEn))) : "Reaccionó " + esc(agoLbl(ms(x.corazonEn || x.vistoEn)))}${ctr && x.oculto ? " · vista oculta" : ""}</div></div>${can ? `<button class="ibtn" data-act="stMsgTo" data-u="${esc(x.viewer)}" aria-label="Enviar mensaje">${CHATI}</button>` : ""}</div>`; }).join("") : '<div class="empty">Aún nadie ha visto este estado.</div>'}</div>`;
 }
 function stViews(){
   if(!sv) return; svPause(); const id = sv.ids[sv.i]; vwStop();
@@ -3722,10 +3751,27 @@ async function saveApodo(){
     toast(v ? "Apodo guardado" : "Apodo restablecido"); closeOv("ovInfo");
   }catch(e){ toast("No se pudo guardar."); }
 }
-async function setBlock(on){
-  const c = chats.get(cur); if(!c) return;
-  if(on && !(await askC("¿Bloquear a este contacto? No podrán enviarse mensajes."))) return;
-  try{ await updateDoc(doc(db, colOf(c), c.id), { bloqueadoPor: on ? me() : "" }); toast(on ? "Contacto bloqueado" : "Contacto desbloqueado"); closeOv("ovInfo"); }catch(e){ toast("No se pudo actualizar."); }
+async function setBlock(on, mode, cids){
+  const list = cids || (cur ? [cur] : []); if(!list.length) return;
+  try{
+    await Promise.all(list.map((cid) => { const c = chats.get(cid); if(!c) return null; return updateDoc(doc(db, colOf(c), c.id), on ? { bloqueadoPor: me(), bloqMode: mode || "msg" } : { bloqueadoPor:"", bloqMode:"" }); }));
+    toast(on ? (mode === "full" ? "Contacto bloqueado por completo" : "Mensajes bloqueados") : "Contacto desbloqueado");
+    closeOv("ovInfo");
+  }catch(e){ toast("No se pudo actualizar."); }
+}
+function blockModeSheet(cids){
+  cids = (Array.isArray(cids) ? cids : [cids]).filter(Boolean); if(!cids.length) return;
+  const d = document.createElement("div"); d.className = "vmod askm";
+  d.innerHTML = `<div class="vcard"><h3>Bloquear ${cids.length > 1 ? "contactos" : "contacto"}</h3>
+    <p class="lead">Elige cómo quieres bloquear${cids.length > 1 ? "los" : " a esta persona"}.</p>
+    <div class="grp" style="margin-top:10px">
+      <button class="li" data-k="msg"><span style="flex:1"><b>Bloquear mensajes</b><small style="display:block;color:var(--mut);font-weight:400">No podrá escribirte, pero sigue viendo tu perfil y tus estados</small></span></button>
+      <button class="li red" data-k="full"><span style="flex:1"><b>Bloquear completamente</b><small style="display:block;color:var(--mut);font-weight:400">Tampoco podrá ver tu perfil ni tus estados</small></span></button>
+    </div>
+    <div class="askb"><button class="btn ghost" data-k="0">Cancelar</button></div></div>`;
+  document.body.appendChild(d);
+  d.addEventListener("click", (e) => { if(e.target === d) d.remove(); });
+  d.querySelectorAll("[data-k]").forEach((b) => b.onclick = async () => { const k = b.dataset.k; d.remove(); if(k === "0") return; lsel = new Set(); lsSync(); await setBlock(true, k, cids); });
 }
 function reportForm(){
   $("repBox").innerHTML = `<div class="acard" style="margin-top:14px"><h4>Reportar a este usuario</h4>
@@ -3882,7 +3928,7 @@ async function tickConn(){
 }
 
 /* ================= PANEL ADMIN (Configuración) ================= */
-let aSto = [], aNot = [], aUsers = new Map(), aPriv = new Map(), aVis = [], aRep = [], aChats = [], aGroups = [], aAvi = [], aFb = [], aLogs = [], aTk = [], aUn = [], aBe = [], aUnsubs = [], aTab = "res", aSel = null, pinFails = 0, pinLockUntil = 0;
+let aSto = [], aNot = [], aUsers = new Map(), aPriv = new Map(), aVis = [], aRep = [], aChats = [], aGroups = [], aAvi = [], aFb = [], aLogs = [], aTk = [], aUn = [], aBe = [], aUnsubs = [], aTab = "res", aSel = null, pinFails = 0, pinLockUntil = 0, modCfg = { autoSeg:0, autoMin:0 };
 function openAdmin(){
   if(!isAdm) return;
   $("adm").classList.add("on"); $("admGate").style.display = ""; $("admMain").style.display = "none"; $("admPin").value = ""; setMsg("admMsg", "");
@@ -3943,7 +3989,16 @@ function renderRes(){
   const top = Object.entries(byC).sort((a, b) => b[1] - a[1]).slice(0, 6);
   c.innerHTML = `<div class="stats">${st.map(([l, n]) => `<div class="stat"><b>${n}</b><span>${l}</span></div>`).join("")}</div>
     <div class="acard"><h4>Países (últimas visitas)</h4>${top.length ? top.map(([k, n]) => `<div class="kv"><span>${flagOf(k)} ${esc(k)}</span><span>${n}</span></div>`).join("") : '<span style="color:var(--mut)">Sin datos todavía.</span>'}</div>
-    <div class="acard"><h4>Últimos registros</h4>${us.slice(0, 5).map((u) => `<div class="kv"><span>${esc(u.nombre)} <span class="pill ${esc(u.estado)}">${esc(u.estado)}</span></span><span>ID ${esc(u.id)} · ${esc(fmtList(ms(u.creado)))}</span></div>`).join("") || '<span style="color:var(--mut)">Aún no hay usuarios.</span>'}</div>`;
+    <div class="acard"><h4>Últimos registros</h4>${us.slice(0, 5).map((u) => `<div class="kv"><span>${esc(u.nombre)} <span class="pill ${esc(u.estado)}">${esc(u.estado)}</span></span><span>ID ${esc(u.id)} · ${esc(fmtList(ms(u.creado)))}</span></div>`).join("") || '<span style="color:var(--mut)">Aún no hay usuarios.</span>'}</div>
+    <div class="acard"><h4>Autoborrado de mensajes</h4><p class="fine" style="margin:0 0 10px">Los mensajes se ocultan solos para todos al cumplirse el plazo (0 = desactivado). No afecta a los que ya tienen su propio tiempo (temporales).</p>
+      <div class="acts" style="flex-wrap:wrap;gap:10px"><label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--mut)">Segundos tras enviarse<input class="in" id="cfgSeg" type="number" min="0" style="width:120px" value="${modCfg.autoSeg || 0}"></label>
+      <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--mut)">Minutos tras leerse<input class="in" id="cfgMin" type="number" min="0" style="width:120px" value="${modCfg.autoMin || 0}"></label>
+      <button class="btn sm" data-act="cfgSave" style="align-self:flex-end">Guardar</button></div></div>`;
+}
+async function cfgSave(){
+  const seg = Math.max(0, +(($("cfgSeg") || {}).value) || 0), min = Math.max(0, +(($("cfgMin") || {}).value) || 0);
+  try{ await setDoc(doc(db, "wm_config", "mod"), { autoSeg: seg, autoMin: min, actualizadoPor: me(), actualizadoEn: serverTimestamp() }); toast("Autoborrado actualizado"); }
+  catch(e){ console.log(e); toast("No se pudo guardar. ¿Reglas v33 publicadas?"); }
 }
 function renderUsers(){
   const L = $("ulist"); if(!L) return; const q = (($("aq") && $("aq").value) || "").trim().toLowerCase();
@@ -4132,8 +4187,16 @@ async function chatSheet(cid){
     if(ch && ch.a && ch.b){ const sn_ = (u) => esc((aUsers.get(u) || {}).nombre || aName(u)), na = sn_(ch.a), nb = sn_(ch.b), bt = (k, w, t, bad) => `<button class="btn sm ${bad ? "bad" : "ghost"}" data-act="aChatOp" data-c="${esc(cid)}" data-k="${k}" data-w="${w}">${t}</button>`;
       $("cAct").innerHTML = `<div class="grp" style="margin:10px 0 4px"><div class="gt">Vaciar chat</div><div class="acts">${bt("clr", "A", "Para " + na)}${bt("clr", "B", "Para " + nb)}${bt("clr", "AB", "Para ambos", true)}</div></div><div class="grp" style="margin:6px 0 4px"><div class="gt">Eliminar chat</div><div class="acts">${bt("del", "A", "Para " + na)}${bt("del", "B", "Para " + nb)}${bt("del", "AB", "Para ambos", true)}</div></div>`; }
     $("cMsgs").innerHTML = s.docs.map((d) => { const m = d.data({ serverTimestamps:"estimate" }); const fl = [m.tipo === "sys" ? "aviso del sistema" : "", m.borrado ? "eliminado por " + esc(aName(m.borradoPor)) + " · " + esc(fmtFull(ms(m.borradoEn))) : "", (m.ocultoPor || []).length ? "oculto para " + (m.ocultoPor || []).map((u) => esc(aName(u))).join(", ") : "", m.expira && ms(m.expira) <= Date.now() ? "expiró " + esc(fmtFull(ms(m.expira))) : m.expira ? "expira " + esc(fmtFull(ms(m.expira))) : m.ins ? "instantáneo" : "", m.vistoEn ? "visto " + esc(fmtFull(ms(m.vistoEn))) : ""].filter(Boolean).join(" · ");
-      return `<div class="mline ${ch && m.de === ch.a ? "" : "b2"}" ${m.borrado ? 'style="opacity:.75;border:1px dashed #5a2a2a"' : ""}><small>${esc(aName(m.de))} · ${esc(fmtFull(ms(m.creado)))}</small>${mediaA(m)}${esc(m.texto)}${fl ? `<small style="margin-top:3px">${fl}</small>` : ""}</div>`; }).join("") || '<div class="empty">Sin mensajes.</div>';
+      return `<div class="mline ${ch && m.de === ch.a ? "" : "b2"}" ${m.borrado ? 'style="opacity:.75;border:1px dashed #5a2a2a"' : ""}><small>${esc(aName(m.de))} · ${esc(fmtFull(ms(m.creado)))}</small>${mediaA(m)}${esc(m.texto)}${fl ? `<small style="margin-top:3px">${fl}</small>` : ""}${!m.borrado && m.tipo !== "sys" ? `<button class="btn sm ghost" style="margin-top:6px;color:#ff6b61" data-act="aMsgDel" data-c="${esc(cid)}" data-k="c" data-m="${esc(d.id)}">Eliminar para todos</button>` : ""}</div>`; }).join("") || '<div class="empty">Sin mensajes.</div>';
   }catch(e){ console.log(e); $("cInfo").textContent = "No se pudo cargar el historial."; }
+}
+async function aMsgDel(col, cid, mid){
+  if(!(await askC("¿Eliminar este mensaje para todos? No se puede deshacer.", { ok:"Eliminar", bad:true }))) return;
+  try{
+    await updateDoc(doc(db, col, cid, "msgs", mid), { borrado:true, borradoPor: me(), borradoEn: serverTimestamp() });
+    logEv("cuenta", "eliminó un mensaje individual desde el panel", "", col === "wm_groups" ? "" : cid);
+    toast("Mensaje eliminado"); col === "wm_groups" ? grpSheet(cid) : chatSheet(cid);
+  }catch(e){ console.log(e); toast("No se pudo eliminar. ¿Reglas v33 publicadas?"); }
 }
 /* ---- Historias y notas (administración) ---- */
 function renderSto(){
@@ -4180,7 +4243,7 @@ async function grpSheet(gid){
     $("cInfo").innerHTML = `<b style="color:var(--txt);font-size:16px">${esc(g.nombre)}</b> · @${esc(g.usuario)} · ID ${esc(g.num || "")}<br>Estado: <b>${esc(g.estado)}</b> · ${g.abierto ? "abierto" : "por invitación"} · ${s.size} mensaje(s)${g.temp && g.temp !== "off" ? " · temporales: " + esc(TEMP_LBL[g.temp]) : ""}${g.desc ? `<br>«${esc(g.desc)}»` : ""}<br>Creador: ${esc(aName(g.creador))}<br>Admins: ${Object.keys(g.admins || {}).map((u) => esc(aName(u)) + " [" + (g.admins[u] || []).join(",") + "]").join("; ") || "—"}<br>Miembros: ${(g.miembros || []).map((u) => esc(aName(u))).join("; ")}`;
     $("gAct").innerHTML = `<div class="acts" style="margin:10px 0">${g.estado === "suspendido" ? `<button class="btn sm" data-act="gaSet" data-c="${esc(gid)}" data-s="activo">Reactivar</button>` : g.estado === "activo" ? `<button class="btn sm ghost" data-act="gaSet" data-c="${esc(gid)}" data-s="suspendido">Suspender</button>` : ""}${g.estado !== "eliminado" ? `<button class="btn sm ghost" style="color:#ff6b61" data-act="gaSet" data-c="${esc(gid)}" data-s="eliminado">Eliminar</button>` : ""}</div><span style="font-size:12px;color:var(--mut)">Aquí también ves los mensajes eliminados o expirados.</span>`;
     $("cMsgs").innerHTML = s.docs.map((d) => { const m = d.data({ serverTimestamps:"estimate" }); const fl = [m.tipo === "sys" ? "aviso del sistema" : "", m.borrado ? "eliminado por " + esc(aName(m.borradoPor)) + " · " + esc(fmtFull(ms(m.borradoEn))) : "", (m.ocultoPor || []).length ? "oculto para " + (m.ocultoPor || []).map((u) => esc(aName(u))).join(", ") : "", m.expira && ms(m.expira) <= Date.now() ? "expiró " + esc(fmtFull(ms(m.expira))) : m.expira ? "expira " + esc(fmtFull(ms(m.expira))) : m.ins ? "instantáneo" : "", m.vistoEn ? "visto " + esc(fmtFull(ms(m.vistoEn))) : ""].filter(Boolean).join(" · ");
-      return `<div class="mline ${m.de === g.creador ? "" : "b2"}" ${m.borrado ? 'style="opacity:.75;border:1px dashed #5a2a2a"' : ""}><small>${esc(aName(m.de))} · ${esc(fmtFull(ms(m.creado)))}</small>${mediaA(m)}${esc(m.texto)}${fl ? `<small style="margin-top:3px">${fl}</small>` : ""}</div>`; }).join("") || '<div class="empty">Sin mensajes.</div>';
+      return `<div class="mline ${m.de === g.creador ? "" : "b2"}" ${m.borrado ? 'style="opacity:.75;border:1px dashed #5a2a2a"' : ""}><small>${esc(aName(m.de))} · ${esc(fmtFull(ms(m.creado)))}</small>${mediaA(m)}${esc(m.texto)}${fl ? `<small style="margin-top:3px">${fl}</small>` : ""}${!m.borrado && m.tipo !== "sys" ? `<button class="btn sm ghost" style="margin-top:6px;color:#ff6b61" data-act="aMsgDel" data-c="${esc(gid)}" data-k="g" data-m="${esc(d.id)}">Eliminar para todos</button>` : ""}</div>`; }).join("") || '<div class="empty">Sin mensajes.</div>';
   }catch(e){ console.log(e); $("cInfo").textContent = "No se pudo cargar el grupo."; }
 }
 async function gaSet(gid, st){
@@ -4343,6 +4406,11 @@ const peerOf = () => { const c = chats.get(cur); return c && !isG(c) ? otherOf(c
 function peerHTML(uid){
   const p = peers.get(uid) || {}, self = uid === me(), foto = fotoOf(p), bio = p.bio && canSee(p, "bio") ? p.bio : "";
   const cidP = [me(), uid].sort().join("_"), cP = chats.get(cidP), pend = !!cP && cP.estado === "pendiente" && cP.solicita !== me(), inChat = cur === cidP && !!cP && cP.estado === "activo";
+  if(!self && fullBlocked(cP) && cP.bloqueadoPor !== me() && !isCreatorP(prof)){
+    return `<div class="ppb"><button data-act="pgBack" aria-label="Atrás">${IC.back}</button><span></span></div>
+      <div class="pgc pcs pp"><div style="margin:60px auto 0;width:92px;height:92px;border-radius:50%;background:var(--card2,#20232a);display:flex;align-items:center;justify-content:center">${P('<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>')}</div>
+      <h1 style="text-align:center;margin-top:18px">Información no disponible</h1><div class="pfoot" style="text-align:center">No puedes ver el perfil de este contacto.</div></div>`;
+  }
   const row = (cls, ic, t, sub, href, act) => { const inner = `<span class="pi">${P(ic)}</span><span class="pt"><b>${t}</b>${sub ? `<small>${sub}</small>` : ""}</span>${href || act ? CHEV : ""}`; return href ? `<a class="pr c-${cls}" target="_blank" rel="noopener noreferrer" href="${esc(href)}">${inner}</a>` : act ? `<button class="pr c-${cls}" ${act}>${inner}</button>` : `<div class="pr c-${cls}">${inner}</div>`; };
   const showL = canSee(p, "enl"), wa = showL && /^\d{7,15}$/.test(p.wa || "") ? p.wa : "", ig = showL && /^[A-Za-z0-9._]{1,30}$/.test(p.ig || "") ? p.ig : "", lns = showL ? linksOf(p) : [];
   const bd = canSee(p, "bdv") && p.cumple ? fmtBD(p.cumple, p.cumpleY) : "";
@@ -4690,11 +4758,12 @@ const A = {
   accept: (t) => answerReq(t.dataset.c, true), reject: (t) => answerReq(t.dataset.c, false),
   connect: (t) => connectSheet(t.dataset.u), sendReq: (t) => sendReq(t.dataset.u),
   back: () => { if(history.state && history.state.wm){ history.back(); } else closeChatUI(); },
-  info: () => (isG(chats.get(cur)) ? groupInfo() : pgGo("peer", peerOf())), peerCopyU: () => { const u = pgStack.length ? pgStack[pgStack.length - 1].arg : null, p = peers.get(u) || {}; try{ navigator.clipboard.writeText("@" + String(p.usuario || "")); }catch(e){} toast("Usuario copiado"); }, peerCopy: () => { const u = pgStack.length ? pgStack[pgStack.length - 1].arg : null, p = peers.get(u) || {}; try{ navigator.clipboard.writeText(String(p.id || "")); }catch(e){} toast("ID copiado"); }, peerShare: () => peerShare(pgStack[pgStack.length - 1].arg), saveAp: saveApodo, block: () => setBlock(true), unblock: () => setBlock(false), repForm: reportForm, repSend: sendReport,
+  info: () => (isG(chats.get(cur)) ? groupInfo() : pgGo("peer", peerOf())), peerCopyU: () => { const u = pgStack.length ? pgStack[pgStack.length - 1].arg : null, p = peers.get(u) || {}; try{ navigator.clipboard.writeText("@" + String(p.usuario || "")); }catch(e){} toast("Usuario copiado"); }, peerCopy: () => { const u = pgStack.length ? pgStack[pgStack.length - 1].arg : null, p = peers.get(u) || {}; try{ navigator.clipboard.writeText(String(p.id || "")); }catch(e){} toast("ID copiado"); }, peerShare: () => peerShare(pgStack[pgStack.length - 1].arg), saveAp: saveApodo, block: () => blockModeSheet(cur), unblock: () => setBlock(false, "", [cur]), repForm: reportForm, repSend: sendReport,
   older: () => { msgLimit += 40; olderFlag = true; subMsgs(); },
   admin: () => { if(typeof pgStack !== "undefined" && pgStack.length) pgClear(); openAdmin(); }, admClose, admPin: admPinGo, atab: (t) => setATab(t.dataset.t), auser: (t) => userSheet(t.dataset.u),
   aset: (t) => setEstado(t.dataset.u, t.dataset.s), susGo: (t) => suspendSheet(t.dataset.u), resumeAcc: () => { scr("boot"); route(); }, tkAdd: () => $("tkFile").click(), tkRm: (t) => { tkDraft.imgs.splice(+t.dataset.n, 1); paintTk(); }, adel: (t) => delUser(t.dataset.u), repDone: (t) => repSet(t.dataset.r, true), repDel: (t) => repSet(t.dataset.r, false),
   aChat: (t) => chatSheet(t.dataset.c), aChatOp: (t) => adminChatOp(t.dataset.c, t.dataset.k, t.dataset.w), aVer: (t) => setVerif(t.dataset.u, true), aUnver: (t) => setVerif(t.dataset.u, false),
+  aMsgDel: (t) => aMsgDel(t.dataset.k === "g" ? "wm_groups" : "wm_chats", t.dataset.c, t.dataset.m), cfgSave,
   tkRep: (t) => tkReply(t.dataset.r), tkClose: (t) => tkClose(t.dataset.r), unFree: (t) => freeUser(t.dataset.n, t.dataset.u), beFree: (t) => freeEmail(t.dataset.n),
   pgGo: (t) => pgGo(t.dataset.p, t.dataset.k ? { k: t.dataset.k } : undefined), pgBack: () => pgPop(false), pgPhoto, pfPhotoRm: () => saveFoto(""), pfEdit: (t) => pfEdit(t.dataset.k), pfSave: (t) => pfSave(t),
   chkUpd: () => { try{ window.wmCheckUpdate && window.wmCheckUpdate(); }catch(e){} }, apkGo: () => { window.open("https://warmess.sxgura.xyz/apk", "_blank", "noopener"); }, pwSheet, pwSave, mailSheet, mailSave, accSw: (t) => { if(t.dataset.s !== SLOT) accSwitch(t.dataset.s, false); }, accAdd, authBack, pgLogout: () => { askC("¿Cerrar sesión en esta cuenta?", { ok:"Cerrar sesión", bad:true }).then((ok) => { if(ok) logout(); }); },
@@ -4713,7 +4782,7 @@ const A = {
   aviDel: (t) => avDel(t.dataset.i, false), aviDelAll: (t) => avDel(t.dataset.i, true),
   lnEdit: (t) => lnEdit(t.dataset.i), lnSave: (t) => lnSave(t.dataset.i), lnDel: (t) => lnDel(t.dataset.i),
   privTog: (t) => privTog(t.dataset.k), pwForgot, rstGo, rstCancel, ticket: ticketSheet, tkSend: ticketSend, uscrGo,
-  selX: () => { sel = new Set(); renderMsgs(); }, selCopy, selInfo, selDel: selDelSheet, delAll: () => doDelete(true), delMe: () => doDelete(false),
+  selX: () => { sel = new Set(); renderMsgs(); }, selCopy, selInfo, selDel: selDelSheet, delMe: () => doDelete(false),
   setTemp: (t) => setTemp(t.dataset.m), archive: archiveChat, clrSheet: clearSheet, clrBoth: () => clearChat(true), clrMe: () => clearChat(false), delChat: deleteChat,
   sndTest: () => beep(true),
   newGroup: newGroupSheet, gpGo: createGroup, joinG: (t) => joinGroup(t.dataset.g), gBack: groupInfo, gEdit: gEditSheet, gEditSave, gAdd: gAddSheet, gSearch, gAddU: (t) => gAddU(t.dataset.u),
