@@ -113,6 +113,9 @@ jobs:
           import android.content.IntentFilter;
           import android.content.pm.PackageInstaller;
           import android.content.pm.PackageInfo;
+          import android.media.AudioManager;
+          import android.media.Ringtone;
+          import android.media.RingtoneManager;
           import android.net.Uri;
           import android.os.Build;
           import android.provider.Settings;
@@ -159,6 +162,76 @@ jobs:
               public void exitApp(PluginCall call) {
                   getActivity().moveTaskToBack(true);
                   call.resolve();
+              }
+
+              /** Activa (true) o desactiva (false) el altavoz durante una llamada. */
+              @PluginMethod
+              public void setSpeaker(final PluginCall call) {
+                  final boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+                  try {
+                      AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+                      am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                      am.setSpeakerphoneOn(on);
+                      call.resolve();
+                  } catch (Exception e) {
+                      call.reject("No se pudo cambiar la salida de audio: " + e.getMessage());
+                  }
+              }
+
+              private Ringtone ringtone;
+
+              /** Suena (true) o detiene (false) el tono de llamada predeterminado del teléfono. */
+              @PluginMethod
+              public void playRingtone(final PluginCall call) {
+                  final boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+                  getActivity().runOnUiThread(new Runnable() {
+                      @Override
+                      public void run() {
+                          try {
+                              if (ringtone != null) { try { ringtone.stop(); } catch (Exception e) {} ringtone = null; }
+                              if (on) {
+                                  Uri uri = RingtoneManager.getActualDefaultRingtoneUri(getContext(), RingtoneManager.TYPE_RINGTONE);
+                                  if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+                                  ringtone = RingtoneManager.getRingtone(getContext(), uri);
+                                  if (ringtone != null) {
+                                      if (Build.VERSION.SDK_INT >= 28) ringtone.setLooping(true);
+                                      ringtone.play();
+                                  }
+                              }
+                              call.resolve();
+                          } catch (Exception e) {
+                              call.reject("No se pudo reproducir el tono: " + e.getMessage());
+                          }
+                      }
+                  });
+              }
+
+              /** Inicia el servicio en primer plano que mantiene viva la llamada si sales de la app. */
+              @PluginMethod
+              public void callServiceStart(final PluginCall call) {
+                  try {
+                      Intent i = new Intent(getContext(), WmCallService.class);
+                      i.setAction("START");
+                      i.putExtra("title", call.getString("title", "WarMess"));
+                      i.putExtra("body", call.getString("body", "Llamada en curso"));
+                      ContextCompat.startForegroundService(getContext(), i);
+                      call.resolve();
+                  } catch (Exception e) {
+                      call.reject("No se pudo iniciar el servicio de llamada: " + e.getMessage());
+                  }
+              }
+
+              /** Detiene el servicio en primer plano de la llamada. */
+              @PluginMethod
+              public void callServiceStop(final PluginCall call) {
+                  try {
+                      Intent i = new Intent(getContext(), WmCallService.class);
+                      i.setAction("STOP");
+                      getContext().startService(i);
+                      call.resolve();
+                  } catch (Exception e) {
+                      call.reject("No se pudo detener el servicio de llamada: " + e.getMessage());
+                  }
               }
 
               /** Versión instalada y si Android deja instalar APKs desde esta app. */
@@ -327,6 +400,80 @@ jobs:
               }
           }
           EOF
+          cat > $PKG/WmCallService.java <<'EOF'
+          package com.sxgura.warmess;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.app.Service;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.os.Build;
+          import android.os.IBinder;
+          import android.os.PowerManager;
+
+          /** Mantiene la app y el audio vivos (notificación "llamada en curso") mientras sales de WarMess durante una llamada. */
+          public class WmCallService extends Service {
+              private static final String CH = "wm_call";
+              private PowerManager.WakeLock wakeLock;
+
+              @Override
+              public IBinder onBind(Intent intent) { return null; }
+
+              @Override
+              public int onStartCommand(Intent intent, int flags, int startId) {
+                  String action = intent != null ? intent.getAction() : null;
+                  if ("STOP".equals(action)) {
+                      stopForeground(true);
+                      releaseLock();
+                      stopSelf();
+                      return START_NOT_STICKY;
+                  }
+                  String title = intent != null && intent.getStringExtra("title") != null ? intent.getStringExtra("title") : "WarMess";
+                  String body = intent != null && intent.getStringExtra("body") != null ? intent.getStringExtra("body") : "Llamada en curso";
+                  startForeground(911, buildNotification(title, body));
+                  acquireLock();
+                  return START_STICKY;
+              }
+
+              private Notification buildNotification(String title, String body) {
+                  NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                  if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CH) == null) {
+                      NotificationChannel c = new NotificationChannel(CH, "Llamadas de WarMess", NotificationManager.IMPORTANCE_LOW);
+                      nm.createNotificationChannel(c);
+                  }
+                  Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
+                  int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+                  PendingIntent pi = open != null ? PendingIntent.getActivity(this, 0, open, flags) : null;
+                  Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CH) : new Notification.Builder(this);
+                  b.setContentTitle(title).setContentText(body).setSmallIcon(android.R.drawable.sym_call_outgoing).setOngoing(true);
+                  if (pi != null) b.setContentIntent(pi);
+                  return b.build();
+              }
+
+              private void acquireLock() {
+                  if (wakeLock != null) return;
+                  try {
+                      PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                      wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WarMess:call");
+                      wakeLock.acquire(30 * 60 * 1000L);
+                  } catch (Exception e) {}
+              }
+
+              private void releaseLock() {
+                  try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); } catch (Exception e) {}
+                  wakeLock = null;
+              }
+
+              @Override
+              public void onDestroy() {
+                  releaseLock();
+                  super.onDestroy();
+              }
+          }
+          EOF
           cat > $PKG/MainActivity.java <<'EOF'
           package com.sxgura.warmess;
 
@@ -377,12 +524,13 @@ jobs:
           # Manifiesto: permiso para instalar actualizaciones + proveedor de archivos
           p = "src/main/AndroidManifest.xml"
           s = open(p, encoding="utf-8").read()
-          perms = ["CAMERA", "RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS", "VIBRATE", "POST_NOTIFICATIONS", "REQUEST_INSTALL_PACKAGES"]
+          perms = ["CAMERA", "RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS", "VIBRATE", "POST_NOTIFICATIONS", "REQUEST_INSTALL_PACKAGES", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_MICROPHONE", "WAKE_LOCK", "USE_FULL_SCREEN_INTENT"]
           add = "".join('    <uses-permission android:name="android.permission.%s" />\n' % x for x in perms if x not in s)
           s = s.replace("<application", add + "    <application", 1)
           prov = '    <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.wmupdate" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/wm_update_paths" /></provider>\n'
+          svc = '    <service android:name=".WmCallService" android:exported="false" android:foregroundServiceType="microphone" />\n'
           assert "</application>" in s
-          s = s.replace("</application>", prov + "    </application>", 1)
+          s = s.replace("</application>", prov + svc + "    </application>", 1)
           open(p, "w", encoding="utf-8").write(s)
           # Gradle: firma fija + número de versión automático
           p = "build.gradle"
