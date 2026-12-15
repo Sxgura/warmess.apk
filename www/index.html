@@ -1577,6 +1577,16 @@ function dayLabel(t){
 }
 const fmtList = (t) => { if(!t) return ""; const n = Date.now(); return sameDay(t, n) ? fmtT(t) : sameDay(t, n - 864e5) ? "Ayer" : new Date(t).toLocaleDateString("es-CO", { day:"2-digit", month:"2-digit", year:"2-digit" }); };
 const fmtFull = (t) => t ? new Date(t).toLocaleString("es-CO", { dateStyle:"medium", timeStyle:"short" }) : "—";
+function fmtCountdown(msLeft){
+  if(msLeft <= 0) return "0 min";
+  const s = Math.floor(msLeft / 1000), d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const parts = [];
+  if(d) parts.push(d + (d === 1 ? " día" : " días"));
+  if(h) parts.push(h + " h");
+  if(d === 0 && m) parts.push(m + " min");
+  if(d === 0 && h === 0 && m === 0) parts.push(sec + " seg");
+  return parts.slice(0, 2).join(" ") || "menos de 1 min";
+}
 const fmtDur = (s) => { s = Math.round(s || 0); if(s < 60) return s + " s"; const m = Math.floor(s / 60); return m < 60 ? m + " min " + (s % 60) + " s" : Math.floor(m / 60) + " h " + (m % 60) + " min"; };
 const flagOf = (cc) => (cc && /^[A-Za-z]{2}$/.test(cc)) ? String.fromCodePoint(...cc.toUpperCase().split("").map((c) => 127397 + c.charCodeAt(0))) : "";
 async function hashText(text){
@@ -1613,7 +1623,7 @@ async function fileToAvatar(file){
 /* ================= ESTADO ================= */
 let user = null, prof = null, priv = null, isAdm = false, seq = 0;
 let chats = new Map(), peers = new Map(), cur = null, msgsData = [], msgLimit = 40, ptab = "chats", qtxt = "", qSeq = 0, qRes = null;
-let unsubTk = null, unsubChats = null, unsubMsgs = null, unsubPeer = null, unsubSelf = null, unsubCfg = null, statusT = null, verT = null, compSig = "", firstChats = true, olderFlag = false, firstMsgs = true;
+let unsubTk = null, unsubChats = null, unsubMsgs = null, unsubPeer = null, unsubSelf = null, unsubCfg = null, statusT = null, verT = null, blkTimer = null, compSig = "", firstChats = true, olderFlag = false, firstMsgs = true;
 let botK = "w", srch = false, sf = "all", avisos = [], unsubAv = null, botOn = false, avDeliv = new Set(), avSeen = new Set(), claimTried = false, imgTarget = "", stDraft = null, sv = null, stT = null, notesOn = false, unsubNotes = null, notesData = [], gaRes0 = null;
 let sel = new Set(), expT = null, noSeen = false, selChat = null, chatsP = new Map(), groupsP = new Map(), unsubGrp = null;
 let photo = { onb: null, prof: null }, avTarget = "onb", lastSend = 0, markBusy = false;
@@ -1811,6 +1821,7 @@ async function route(my){
 function showBlocked(prof){
   const st = prof.estado; scr("blocked");
   try{ unsubTk && unsubTk(); }catch(e){} unsubTk = null;
+  clearInterval(blkTimer); blkTimer = null;
   const ico = $("blkIco");
   if(st !== "suspendido"){
     ico.style.background = "linear-gradient(135deg,#ff453a,#c4271d)";
@@ -1833,10 +1844,19 @@ function showBlocked(prof){
   $("blkT").textContent = "Cuenta suspendida";
   $("blkP").textContent = (prof.susMotivo || "").trim() || "Tu cuenta ha sido suspendida por incumplimiento de nuestras normas.";
   const hastaTxt = hasta ? "Suspendida hasta el " + fmtFull(hasta) + "." : "Suspendida hasta nuevo aviso.";
+  if(hasta){
+    const tickCd = () => {
+      const left = hasta - Date.now(); const el = $("blkCd"); if(!el) return clearInterval(blkTimer);
+      if(left <= 0){ clearInterval(blkTimer); blkTimer = null; route(); return; }
+      el.textContent = "Tiempo restante: " + fmtCountdown(left);
+    };
+    tickCd(); blkTimer = setInterval(tickCd, 1000);
+  }
   unsubTk = onSnapshot(query(collection(db, "wm_tickets"), where("uid", "==", user.uid)), (s) => {
     const ts = s.docs.map((d) => d.data({ serverTimestamps:"estimate" })).sort((a, b) => ms(b.creado) - ms(a.creado)), ya = ts.length > 0;
-    $("blkCard").innerHTML = `<p class="lead" style="margin:0 0 14px">${esc(hastaTxt)}</p><button class="btn" data-act="ticket" ${ya ? "disabled" : ""}>${ya ? "Ya enviaste tu solicitud" : "Solicitar revisión"}</button><button class="btn ghost" data-act="logout">Cerrar sesión</button>`;
+    $("blkCard").innerHTML = `<p class="lead" style="margin:0 0 6px">${esc(hastaTxt)}</p>${hasta ? `<p class="lead" id="blkCd" style="margin:0 0 14px;font-weight:700;color:var(--txt)"></p>` : ""}<button class="btn ghost" data-act="resumeAcc" style="margin-bottom:8px">Comprobar ahora</button><button class="btn" data-act="ticket" ${ya ? "disabled" : ""}>${ya ? "Ya enviaste tu solicitud" : "Solicitar revisión"}</button><button class="btn ghost" data-act="logout">Cerrar sesión</button>`;
     $("tkList").innerHTML = ts.map((x) => `<div class="tk"><b>Tu solicitud</b> · ${esc(fmtFull(ms(x.creado)))} <span class="pill ${x.estado === "abierto" ? "nuevo" : "revisado"}">${x.estado === "abierto" ? "en revisión" : esc(x.estado)}</span><br>${esc(x.mensaje)}${(x.imgs || []).length ? `<div class="thms" style="margin-top:8px">${x.imgs.map((im) => `<img data-act="lbImg" src="${esc(im)}" alt="" style="width:62px;height:62px;object-fit:cover;border-radius:10px;margin:0 6px 6px 0">`).join("")}</div>` : ""}${x.respuesta ? `<div class="rsp"><b>Respuesta de soporte:</b><br>${esc(x.respuesta)}</div>` : ""}</div>`).join("");
+    if(hasta){ const el = $("blkCd"); if(el) el.textContent = "Tiempo restante: " + fmtCountdown(hasta - Date.now()); }
   }, () => {});
 }
 let tkDraft = { imgs: [] };
@@ -1924,7 +1944,7 @@ function teardown(){
   try{ stW.forEach((s) => s.unsub()); stW.clear(); presU.forEach((u) => u()); presU.clear(); }catch(e){} try{ unsubAv && unsubAv(); }catch(e){} unsubAv = null; avisos = []; botOn = false; avDeliv = new Set(); avSeen = new Set(); try{ const m = document.getElementById("vmod"); m && m.remove(); }catch(e){}
   [unsubChats, unsubMsgs, unsubPeer, unsubSelf, unsubTk].forEach((f) => { try{ f && f(); }catch(e){} });
   unsubChats = unsubMsgs = unsubPeer = unsubSelf = unsubTk = null;
-  clearInterval(statusT); clearInterval(verT); clearInterval(sessT); clearInterval(secT); sessT = secT = null;
+  clearInterval(statusT); clearInterval(verT); clearInterval(sessT); clearInterval(secT); clearInterval(blkTimer); blkTimer = null; sessT = secT = null;
   admStop(); closeAllOv(); $("adm").classList.remove("on");
   try{ unsubGrp && unsubGrp(); }catch(e){} unsubGrp = null; chatsP = new Map(); groupsP = new Map(); chats = new Map(); peers = new Map(); cur = null; msgsData = []; prof = priv = null; isAdm = false; qtxt = ""; qRes = null; ptab = "chats";
   visitRef = null; sessionStarted = false; firstChats = true; compSig = "";
@@ -2441,9 +2461,15 @@ async function recStart(){
 /* ---- llamadas de voz (WebRTC; la señalización pasa por Firestore y se borra al terminar) ---- */
 const ICE = { iceServers:[{ urls:["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }] };
 let call = null, callU = null, callUid = "", callRing = 0;
-function ringStop(){ clearInterval(callRing); callRing = 0; try{ navigator.vibrate && navigator.vibrate(0); }catch(e){} }
+function ringStop(){ clearInterval(callRing); callRing = 0; try{ navigator.vibrate && navigator.vibrate(0); }catch(e){} try{ window.wmNative && window.wmNative.playRingtone({ on:false }); }catch(e){} }
 function ringStart(mode){
-  ringStop(); const play = () => { try{ actxGo(); const t = actx.currentTime;
+  ringStop();
+  if(mode === "in" && window.wmNative && window.wmNative.playRingtone){
+    try{ window.wmNative.playRingtone({ on:true }); }catch(e){}
+    callRing = setInterval(() => { try{ navigator.vibrate && navigator.vibrate([280, 120, 280]); }catch(_){} }, 2400);
+    return;
+  }
+  const play = () => { try{ actxGo(); const t = actx.currentTime;
     if(mode === "out") tone(425, t, .5, .22, "sine");
     else { [880, 1175, 880, 1175].forEach((f, i) => tone(f, t + i * .2, .16, .38, "sine")); try{ navigator.vibrate && navigator.vibrate([280, 120, 280]); }catch(_){} } }catch(e){} };
   play(); callRing = setInterval(play, mode === "out" ? 3200 : 2400);
@@ -2459,6 +2485,9 @@ function callAttach(){
 const SPKI = '<svg viewBox="0 0 24 24" class="fi"><path d="M3 9v6h4l5 4V5L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>';
 async function callRoute(){
   const a = callAudEl(); if(!call) return; let how = "vol";
+  if(window.wmNative && window.wmNative.setSpeaker){
+    try{ await window.wmNative.setSpeaker({ on: !!call.spk }); call.how = "native"; a.volume = 1; return "native"; }catch(e){ console.log("Altavoz nativo:", e); }
+  }
   try{ if(navigator.audioSession){ navigator.audioSession.type = call.spk ? "playback" : "play-and-record"; how = "ios"; } }catch(e){}
   try{
     if(a.setSinkId && navigator.mediaDevices && navigator.mediaDevices.enumerateDevices){
@@ -2476,6 +2505,13 @@ async function callSpeaker(){
   if(!call) return; call.spk = !call.spk; const how = await callRoute(); callUI();
   toast(call.spk ? "Altavoz activado" : how === "vol" ? "Auricular: volumen reducido (tu navegador no permite cambiar la salida)" : "Auricular activado");
 }
+function callServiceSync(){
+  try{
+    if(!window.wmNative) return;
+    if(call && call.st === "act") window.wmNative.callServiceStart && window.wmNative.callServiceStart({ title:"WarMess", body:"Llamada en curso · toca para volver" });
+    else window.wmNative.callServiceStop && window.wmNative.callServiceStop();
+  }catch(e){}
+}
 function callPC(){
   const pc = call.pc = new (window.RTCPeerConnection || window.webkitRTCPeerConnection)(ICE); call.stream.getTracks().forEach((t) => pc.addTrack(t, call.stream));
   pc.ontrack = (e) => { call.remote = (e.streams && e.streams[0]) || (call.remote || new MediaStream()); if(!(e.streams && e.streams[0])) call.remote.addTrack(e.track); callAttach(); };
@@ -2488,7 +2524,7 @@ function callPC(){
 function callConnected(){
   if(!call || call.t0) return; call.t0 = Date.now(); call.st = "act"; ringStop(); clearTimeout(call.to);
   try{ actxGo(); const t = actx.currentTime; tone(1175, t, .12, .35, "sine"); tone(1568, t + .12, .18, .35, "sine"); }catch(e){}
-  call.tick = setInterval(callPaint, 1000); callUI(); callAttach();
+  call.tick = setInterval(callPaint, 1000); callUI(); callAttach(); callServiceSync();
 }
 function callUI(){
   let o = $("callUI");
@@ -2551,7 +2587,7 @@ function callMute(){ if(!call || !call.stream) return; call.muted = !call.muted;
 function callEnd(reason, msg){
   const k = call; if(!k) return; call = null;
   clearTimeout(k.to); clearTimeout(k.dc); clearInterval(k.tick); ringStop(); try{ k.unsub && k.unsub(); }catch(e){}
-  try{ k.pc && k.pc.close(); }catch(e){} try{ k.stream && k.stream.getTracks().forEach((t) => t.stop()); }catch(e){}
+  try{ k.pc && k.pc.close(); }catch(e){} try{ k.stream && k.stream.getTracks().forEach((t) => t.stop()); }catch(e){} callServiceSync();
   const o = $("callUI"); if(o) o.remove(); { const au = $("callAud"); if(au){ au.srcObject = null; au.remove(); } }
   const dur = k.t0 ? Math.round((Date.now() - k.t0) / 1000) : 0, remote = reason === "remoto" || reason === "rechazada" || reason === "ocupado";
   if(k.id){ const r = doc(db, "wm_calls", k.id);
@@ -4175,7 +4211,7 @@ function suspendSheet(uid){
     <h3 style="margin:0 0 12px">Suspender a ${esc(u.nombre)}</h3>
     <label class="f">Motivo (se le mostrará a la persona)</label>
     <textarea class="in" id="susR" rows="3" maxlength="300" placeholder="Explica por qué se suspende la cuenta…" style="resize:none"></textarea>
-    <label class="f" style="margin-top:10px">Duración</label>
+    <label class="f" style="margin-top:10px">Duración rápida (en horas)</label>
     <div class="acts">
       <button type="button" class="btn sm ghost" data-hh="12">12 horas</button>
       <button type="button" class="btn sm ghost" data-hh="24">1 día</button>
@@ -4183,24 +4219,33 @@ function suspendSheet(uid){
       <button type="button" class="btn sm ghost" data-hh="720">1 mes</button>
       <button type="button" class="btn sm ghost" data-hh="2160">3 meses</button>
     </div>
-    <input class="in" id="susH" type="number" min="1" max="8760" placeholder="O escribe las horas" style="margin-top:8px">
+    <input class="in" id="susH" type="number" min="1" max="8760" placeholder="O escribe la cantidad de HORAS (ej: 5)" style="margin-top:8px">
+    <label class="f" style="margin-top:10px">O elige tú mismo la fecha y hora exacta en que termina</label>
+    <input class="in" id="susDT" type="datetime-local">
+    <p class="lead" id="susPrev" style="margin:6px 0 0;font-size:12.5px"></p>
     <div class="msg" id="susErr"></div>
     <div class="askb"><button class="btn ghost" data-k="0">Cancelar</button><button class="btn bad" data-k="1">Suspender</button></div></div>`;
   document.body.appendChild(d);
   d.addEventListener("click", (e) => { if(e.target === d) d.remove(); });
-  d.querySelectorAll("[data-hh]").forEach((b) => b.onclick = () => { d.querySelector("#susH").value = b.dataset.hh; });
+  const susH = d.querySelector("#susH"), susDT = d.querySelector("#susDT"), susPrev = d.querySelector("#susPrev");
+  const previewFromH = () => { const hh = +susH.value; susPrev.textContent = hh > 0 ? "Termina el " + fmtFull(Date.now() + hh * 3600000) + " (" + hh + " horas desde ahora)." : ""; };
+  d.querySelectorAll("[data-hh]").forEach((b) => b.onclick = () => { susH.value = b.dataset.hh; susDT.value = ""; previewFromH(); });
+  susH.oninput = () => { susDT.value = ""; previewFromH(); };
+  susDT.oninput = () => { susH.value = ""; const t = susDT.value ? new Date(susDT.value).getTime() : 0; susPrev.textContent = t > Date.now() ? "Termina el " + fmtFull(t) + "." : t ? "Elige una fecha y hora futura." : ""; };
   d.querySelector('[data-k="0"]').onclick = () => d.remove();
   d.querySelector('[data-k="1"]').onclick = async () => {
-    const motivo = (d.querySelector("#susR").value || "").trim().slice(0, 300), hh = +d.querySelector("#susH").value;
-    if(!(hh > 0)) return d.querySelector("#susErr").textContent = "Elige o escribe una duración en horas.";
-    await setSuspend(uid, motivo, hh); d.remove();
+    const motivo = (d.querySelector("#susR").value || "").trim().slice(0, 300);
+    let untilMs = 0;
+    if(susDT.value){ untilMs = new Date(susDT.value).getTime(); if(!(untilMs > Date.now())) return void(d.querySelector("#susErr").textContent = "Elige una fecha y hora futura."); }
+    else{ const hh = +susH.value; if(!(hh > 0)) return d.querySelector("#susErr").textContent = "Elige una duración, escribe las horas, o pon una fecha y hora exacta."; untilMs = Date.now() + hh * 3600000; }
+    await setSuspend(uid, motivo, untilMs); d.remove();
   };
 }
-async function setSuspend(uid, motivo, horas){
+async function setSuspend(uid, motivo, untilMs){
   const u = aUsers.get(uid); if(!u || uid === me()) return;
   try{
     const rg = { inf: [], susp: 0, bloq: 0, ...(u.reg || {}) }; rg.susp++;
-    await updateDoc(doc(db, "wm_users", uid), { estado:"suspendido", susMotivo: motivo || "", susHasta: Timestamp.fromMillis(Date.now() + horas * 3600000), susDesde: serverTimestamp(), reg: rg });
+    await updateDoc(doc(db, "wm_users", uid), { estado:"suspendido", susMotivo: motivo || "", susHasta: Timestamp.fromMillis(untilMs), susDesde: serverTimestamp(), reg: rg });
     if(u.usuario){ try{ await updateDoc(doc(db, "wm_usernames", u.usuario), { anulado:true }); }catch(e){ console.log(e); } }
     toast("Cuenta suspendida");
   }catch(e){ console.log(e); toast("No se pudo suspender. ¿Reglas v32 publicadas?"); }
